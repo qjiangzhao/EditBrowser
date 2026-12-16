@@ -1,4 +1,4 @@
-"""Settings (EditBrowser > Settings… on macOS, Tools > Settings… elsewhere; Ctrl/Cmd+,):
+"""Settings (EditBrowser > Settings… on macOS, File > Settings… elsewhere; Ctrl/Cmd+,):
 what is set once for every genome (qian 2026-12-11, 2026-12-13): Appearance as
 RepeatViewer's Settings > Appearance, Reads (Scroll wait, and Reads up to, Max reads and
 the mark sizes, which the Display tab shows too, kept in step, qian 2026-12-14), Graphics

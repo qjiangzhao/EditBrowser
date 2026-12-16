@@ -14,6 +14,7 @@ from __future__ import annotations
 import gc
 import json
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -782,7 +783,9 @@ class _GenomeTabBar(QTabBar):
         h = self.PLUS_H
         if self.count():
             r = self.tabRect(self.count() - 1)
-            x, cy = r.right() + 6, r.center().y() + self.TOP_GAP // 2
+            # just past the tab body (its foot curve is inside the rect): the gap
+            # to the last tab was too large (qian 2026-12-16)
+            x, cy = r.right() + 1 - self.FOOT_R + 2, r.center().y() + self.TOP_GAP // 2
             if x + self.PLUS_W > self.width():
                 # still more tabs than fit (the bar scrolls): the + stays at the right
                 # end of the row rather than past it
@@ -1904,6 +1907,10 @@ class GenomeBrowserWindow(QMainWindow):
         add_menu_action(self, menu)                  # a picture of each region in a list
         # no Files submenu here (qian 2026-12-08)
         menu.addSeparator()
+        settings = getattr(self, "settings_action", None)
+        if settings is not None and sys.platform != "darwin":
+            menu.addAction(settings)           # Windows / Linux: File > Settings… (qian)
+            menu.addSeparator()
         # ⌘W closes the tab (the last one closes the window), ⇧⌘W the window, as in
         # Safari and Finder (qian 2026-12-13)
         act = menu.addAction("Close tab", lambda: self.close_tab(self.active_pane.currentIndex()))
@@ -1930,13 +1937,19 @@ class GenomeBrowserWindow(QMainWindow):
         act.setToolTip("Check the gene models of the track you edit against a BUSCO "
                        "lineage (busco_downloads): every BUSCO gene with its call as the "
                        "models are now, and the missing ones found in the genome")
-        menu.addSeparator()
         # Settings (theme, panel colour, colours): in the EditBrowser menu on macOS,
-        # as in RepeatViewer; this menu is filled once, so the item stays there
-        act = menu.addAction("Settings…", self.show_settings)
+        # as in RepeatViewer; this menu is filled once, so the item stays there.
+        # Windows / Linux: in the File menu (qian 2026-12-16), see _fill_file_menu
+        act = QAction("Settings…", self)
+        act.triggered.connect(lambda: self.show_settings())
         act.setShortcut(QKeySequence("Ctrl+,"))
         act.setMenuRole(QAction.MenuRole.PreferencesRole)
         self.settings_action = act
+        if sys.platform == "darwin":
+            menu.addSeparator()
+            menu.addAction(act)
+        else:
+            self.addAction(act)            # Ctrl+, works before File is first opened
 
     def _samtools_action(self, op: str) -> None:
         """Run index / sort / convert on a file chosen by the user."""

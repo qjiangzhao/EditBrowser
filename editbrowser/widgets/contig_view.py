@@ -66,6 +66,7 @@ LABEL_W = 150             # default width of the name column (draggable)
 LABEL_W_MIN = 80
 RULER_H = 24
 TRACKPAD_V_GAIN = 2.0     # genome browser: trackpad up/down speed (3.0 felt too fast)
+WHEEL_NOTCH_VIEW = 0.4    # Windows / Linux: one mouse wheel notch scrolls 40% of the view
 FEATURE_ROW_H = 14
 TRACK_H = 16
 FRAME_H = 13              # one translation frame under the reference (genome browser)
@@ -1453,6 +1454,13 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
             self._update_scrollbars()
         self._place_fold_button()
         self._frame_if_ready()
+        # the GPU view's own window never sees the viewport's resize (the scroll
+        # area takes that event): fit it here and draw a frame at the new size. A
+        # blank "No genome" tab asks for no other frame, and the Mac stretched its
+        # first, small picture over the view (qian 2026-12-16)
+        fit = getattr(getattr(self, "_gpu_vp", None), "_fit", None)
+        if fit is not None:
+            fit()
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -1878,6 +1886,15 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
                 event.accept()
                 return
             if not mods:
+                # a mouse wheel notch there moved about a sixth of the view, too little
+                # (qian 2026-12-16): one notch now moves WHEEL_NOTCH_VIEW of the view
+                v = self.verticalScrollBar()
+                if d.y() and v.maximum() > 0:
+                    view_h = max(1, self.viewport().height() - self.header_h())
+                    notch = max(v.singleStep() * 3, int(view_h * WHEEL_NOTCH_VIEW))
+                    v.setValue(v.value() - int(round(d.y() / 120.0 * notch)))
+                    event.accept()
+                    return
                 super().wheelEvent(event)
                 return
         zoom_key = mods & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier

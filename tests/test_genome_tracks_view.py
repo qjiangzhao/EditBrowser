@@ -5468,7 +5468,7 @@ def test_wheel_on_linux_and_windows_scrolls_and_ctrl_zooms(qapp, genome, tmp_pat
     c = panel.canvas
     c.resize(800, 300)
     qapp.processEvents()
-    c.show_range(2000, 6000)
+    c.show_range(4000, 5000)      # room on both sides (2000-6000 hit the end under load)
     qapp.processEvents()
     x = c.label_w + 200.0
 
@@ -5481,6 +5481,15 @@ def test_wheel_on_linux_and_windows_scrolls_and_ctrl_zooms(qapp, genome, tmp_pat
     ppb, h = c.ppb, c.horizontalScrollBar().value()
     wheel(QPoint(0, -120))
     assert c.ppb == ppb and c.horizontalScrollBar().value() == h     # no zoom, no pan
+    v = c.verticalScrollBar()                       # one notch: a big step (qian 2026-12-16)
+    v.setRange(0, 20000)
+    v.setValue(0)
+    wheel(QPoint(0, -120))
+    from editbrowser.widgets.contig_view import WHEEL_NOTCH_VIEW
+
+    assert v.value() >= int((c.viewport().height() - c.header_h()) * WHEEL_NOTCH_VIEW) - 1
+    wheel(QPoint(0, 120))
+    assert v.value() == 0
     wheel(QPoint(-120, 0))
     assert c.ppb == ppb and c.horizontalScrollBar().value() > h      # sideways: right
     h = c.horizontalScrollBar().value()

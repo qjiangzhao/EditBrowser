@@ -125,6 +125,18 @@ def test_settings_item_sits_in_the_app_menu_with_cmd_comma(qapp, window, back_to
     assert "Ctrl+," in keys
 
 
+def test_settings_item_is_in_the_file_menu_on_windows_and_linux(qapp, window, back_to_light,
+                                                                 monkeypatch):
+    import sys
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    window._fill_file_menu()
+    assert window.settings_action in window.file_menu.actions()
+    window._fill_file_menu()                        # filled again: still one, still alive
+    assert window.file_menu.actions().count(window.settings_action) == 1
+    assert window.settings_action.text() == "Settings…"
+
+
 def test_settings_window_switches_at_once(qapp, window, back_to_light):
     w = window.show_settings()
     try:

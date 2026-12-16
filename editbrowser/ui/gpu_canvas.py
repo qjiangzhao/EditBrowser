@@ -1050,6 +1050,10 @@ class _RhiWindow(QWindow):
                     self.host._dirty_full = True
                     self.frame()
                 return True
+            if t == QEvent.Type.Resize:
+                # the swap chain follows on the next frame (see GpuHost._fit)
+                self.host._dirty_full = True
+                self.requestUpdate()
             if t in self._FORWARD:
                 if t == QEvent.Type.ContextMenu:
                     self._menu_seen = True
@@ -1136,6 +1140,10 @@ class GpuHost(QWidget):
         if self.box.geometry() != self.rect():
             self.box.setGeometry(self.rect())
             self._dirty_full = True
+            # a frame at the new size: a view that asks for none itself (the blank
+            # "No genome" tab) kept its first, tiny picture, which the Mac stretched
+            # over the whole view (qian 2026-12-16)
+            self._ask_frame()
 
     def event(self, e) -> bool:
         if e.type() == QEvent.Type.CursorChange:

@@ -228,7 +228,8 @@ def test_many_tabs_keep_the_plus_after_the_last_tab(qapp, manager, genomes, tmp_
     bar._place_plus()
     qapp.processEvents()
     last = bar.tabRect(bar.count() - 1)
-    assert last.right() < plus.geometry().left()
+    # after the last tab's body (its rect also holds the foot curve)
+    assert last.right() - bar.FOOT_R < plus.geometry().left()
     assert plus.geometry().right() <= bar.width()
     assert abs(_body_cy(bar, bar.count() - 1) - plus.geometry().center().y()) <= 1
     # a wider window gives the names their room back
@@ -236,7 +237,7 @@ def test_many_tabs_keep_the_plus_after_the_last_tab(qapp, manager, genomes, tmp_
     qapp.processEvents()
     bar._place_plus()
     assert bar.tabRect(0).width() > last.width()
-    assert bar.tabRect(bar.count() - 1).right() < plus.geometry().left()
+    assert bar.tabRect(bar.count() - 1).right() - bar.FOOT_R < plus.geometry().left()
 
 
 def test_a_long_genome_name_makes_no_very_wide_tab(qapp, manager, genomes, tmp_path):
@@ -683,3 +684,19 @@ def test_sequence_search_does_not_stop_the_side_panel_getting_narrower(qapp, man
     assert rail.find_save.geometry().bottom() <= opts.height()
     assert opts.geometry().bottom() < rail.find_count.geometry().top() or \
         not rail.find_count.isVisible()
+
+
+def test_plus_sits_close_to_the_last_tab(qapp, manager, genomes):
+    """The + was about 30 px past the last tab's × (qian 2026-12-16)."""
+    a, b, _c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
+    win.genomeRequested.emit(b)
+    win.show()
+    qapp.processEvents()
+    pane = win.tab_widget
+    bar = pane.tabBar()
+    plus = win._new_tab_button(pane)
+    bar._place_plus()
+    gap = plus.geometry().center().x() - bar.tabRect(bar.count() - 1).right()
+    assert 0 < gap <= 10
