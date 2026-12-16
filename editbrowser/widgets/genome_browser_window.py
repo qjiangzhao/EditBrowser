@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEventLoop, QObject, QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEventLoop, QObject, QPoint, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -401,7 +401,7 @@ class _GenomeTab:
     dropped again when the tab is unloaded."""
 
     __slots__ = ("holder", "panel", "placeholder", "session", "reference", "loaded",
-                 "hidden_since", "blank")
+                 "hidden_since", "blank", "conns")
 
     def __init__(self, holder: QWidget, session: Path, reference: Path,
                  blank: bool = False) -> None:
@@ -413,10 +413,166 @@ class _GenomeTab:
         self.reference = Path(reference)
         self.loaded = False
         self.hidden_since: float | None = time.monotonic()
+        self.conns: list = []     # the view's links to the window it is in
 
     @property
     def asleep(self) -> bool:
         return self.panel is None
+
+
+# a genome tab on its way to another side or window (Chrome-like): the drop records
+# where it goes, the window it comes from moves it once the drag is over
+TAB_MIME = "application/x-editbrowser-tab"
+_TAB_DRAG: dict = {}
+_WINDOWS: list = []        # the browser windows open (a tab can go to any of them)
+
+
+def browser_windows(exclude=None) -> list:
+    """The browser windows open now (shown, not closing), oldest first."""
+    try:
+        from shiboken6 import isValid
+    except ImportError:          # pragma: no cover
+        def isValid(_w):  # noqa: N802
+            return True
+    keep = []
+    for w in _WINDOWS:
+        try:
+            if isValid(w) and not w._closing:
+                keep.append(w)
+        except RuntimeError:
+            continue
+    _WINDOWS[:] = keep
+    return [w for w in keep if w is not exclude and w.isVisible()]
+
+
+def _activate_a_window() -> None:
+    """The browser window used last comes to the front (after another one closed)."""
+    rest = browser_windows()
+    if not rest:
+        return
+    try:
+        w = rest[-1]
+        w.raise_()
+        w.activateWindow()
+    except RuntimeError:
+        pass
+
+
+def _refresh_tab_rows() -> None:
+    """Every window's tab row: shown while another window is open (Chrome-like, so
+    a window with one genome has a tab to drag back or right-click)."""
+    for w in browser_windows():
+        try:
+            w._update_tab_bars()
+        except RuntimeError:
+            pass
+
+
+_FOLLOW: list = []         # the window following the pointer (a tab pulled out)
+
+
+def _bar_under(pos, exclude=None):
+    """(window, side, tab bar) whose tab row is under the global point ``pos``
+    (a little above and below counts), not of window ``exclude``."""
+    for w in reversed(browser_windows(exclude=exclude)):
+        if not w.isVisible() or w.isMinimized():
+            continue
+        for pane in w._panes:
+            bar = pane.tabBar()
+            if not bar.isVisible():
+                continue
+            p = bar.mapFromGlobal(pos)
+            if bar.rect().adjusted(0, -12, 0, 12).contains(p):
+                return w, pane, bar
+    return None
+
+
+class _WindowFollow(QObject):
+    """A window following the pointer while a tab is pulled about (Chrome): over
+    another window's tab row a line shows where the tab goes; let go there and the
+    tab joins that row (this window, then empty, closes)."""
+
+    def __init__(self, win, tab) -> None:
+        super().__init__(None)
+        self.win = win
+        self.tab = tab
+        self.off = getattr(win, "_follow_offset", None) or win.tab_anchor()
+        self.target = None
+        self.timer = QTimer(self)
+        self.timer.setInterval(8)
+        self.timer.timeout.connect(self._tick)
+
+    def start(self) -> None:
+        _FOLLOW.append(self)
+        QApplication.instance().installEventFilter(self)
+        self.timer.start()
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        from PySide6.QtCore import QEvent
+
+        if event.type() == QEvent.Type.MouseButtonRelease:
+            QTimer.singleShot(0, self.finish)
+        return False
+
+    def _alive(self) -> bool:
+        try:
+            from shiboken6 import isValid
+
+            return isValid(self.win) and not self.win._closing
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _tick(self) -> None:
+        from PySide6.QtGui import QCursor
+
+        try:
+            if not self._alive():
+                self.finish()
+                return
+            if not QGuiApplication.mouseButtons() & Qt.MouseButton.LeftButton:
+                self.finish()
+                return
+            self.move_to(QCursor.pos())
+        except Exception:  # noqa: BLE001 - a Qt handler must not raise
+            self.finish()
+
+    def move_to(self, pos) -> None:
+        self.win.move(pos - self.off)
+        hit = _bar_under(pos, exclude=self.win)
+        old = self.target
+        if old is not None and (hit is None or hit[2] is not old[2]):
+            old[2].drop_x = None
+            old[2].update()
+        self.target = hit
+        if hit is not None:
+            bar = hit[2]
+            bar.drop_x = bar._insert_at(bar.mapFromGlobal(pos).x())[1]
+            bar.update()
+        self.win.setWindowOpacity(0.55 if hit is not None else 1.0)
+
+    def finish(self, pos=None) -> None:
+        from PySide6.QtGui import QCursor
+
+        if self not in _FOLLOW:
+            return
+        _FOLLOW.remove(self)
+        self.timer.stop()
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        pos = QCursor.pos() if pos is None else pos
+        hit = _bar_under(pos, exclude=self.win) if self._alive() else None
+        if self.target is not None:
+            self.target[2].drop_x = None
+            self.target[2].update()
+        if not self._alive():
+            return
+        self.win.setWindowOpacity(1.0)
+        if hit is not None:
+            w, pane, bar = hit
+            index = bar._insert_at(bar.mapFromGlobal(pos).x())[0]
+            w.adopt_tab(self.win, self.tab, pane, index)
+        self.deleteLater()
 
 
 class _GenomeTabBar(QTabBar):
@@ -446,6 +602,17 @@ class _GenomeTabBar(QTabBar):
         self.plus.setFixedSize(self.PLUS_W, self.PLUS_H)
         self.plus.setCursor(Qt.CursorShape.PointingHandCursor)
         self.plus.setToolTip("New tab")
+        # Chrome-like dragging (qian 2026-12-16): the tab slides under the pointer and
+        # the others move aside; pulled off the row it leaves for another window
+        self._press = None      # (index, point) of a left press on a tab
+        self._drag = None       # index of the tab sliding under the pointer
+        self._drag_dx = 0       # how far it is drawn from its place
+        self._grab_x = 0        # pointer x the slide is measured from
+        self._offs: dict[int, float] = {}   # tabs making room: drawn this far off
+        self._offs0: dict[int, float] = {}
+        self._anim = None
+        self.drop_x = None      # insert mark while a tab from elsewhere is over the bar
+        self.setAcceptDrops(True)
         self._restyle()
 
     def _room(self) -> int:
@@ -496,7 +663,7 @@ class _GenomeTabBar(QTabBar):
         return 2 * self.FOOT_R + self.TEXT_PAD + w + self.CLOSE_GAP + 16 + self.CLOSE_PAD
 
     def _close_x(self, index: int) -> int:
-        r = self.tabRect(index)
+        r = self._draw_rect(index)
         return r.right() + 1 - self.FOOT_R - self.CLOSE_PAD - 16
 
     def eventFilter(self, obj, event):  # noqa: N802
@@ -666,6 +833,19 @@ class _GenomeTabBar(QTabBar):
         path.closeSubpath()
         return path
 
+    def _paint_front(self, p, r, front: QColor, dark: bool) -> None:
+        """The tab in front (and a dragged tab): its rounded shape joined to the bar."""
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QPen
+
+        shape = self._tab_shape(r)
+        p.fillPath(shape, front)
+        # a faint edge: the strip is close to the tab's colour
+        edge = QColor("#ffffff" if dark else "#000000")
+        edge.setAlphaF(0.12 if dark else 0.10)
+        p.strokePath(shape, QPen(edge, 1))
+        p.fillRect(QRectF(r.left(), self._base_y() - 0.5, r.width(), 2), front)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         """Drawn by hand: a tinted strip, the tab in front as a rounded shape of the
         bar's colour joined to the bar below, the others flat on the strip with a thin
@@ -689,20 +869,14 @@ class _GenomeTabBar(QTabBar):
             sep.setAlphaF(0.0)
             line = QColor("#ffffff" if dark else "#000000")
             line.setAlphaF(0.16 if dark else 0.14)
-            for i in range(n):
-                r = self.tabRect(i)
+            for i in self._paint_order():
+                r = self._draw_rect(i)
                 if not r.isValid() or r.right() < 0 or r.left() > self.width():
                     continue
+                if i == self._drag:
+                    continue                   # drawn last, whole, over the others
                 if i == cur:
-                    shape = self._tab_shape(r)
-                    p.fillPath(shape, front)
-                    # a faint edge: the strip is close to the tab's colour
-                    from PySide6.QtGui import QPen
-
-                    edge = QColor("#ffffff" if dark else "#000000")
-                    edge.setAlphaF(0.12 if dark else 0.10)
-                    p.strokePath(shape, QPen(edge, 1))
-                    p.fillRect(QRectF(r.left(), self._base_y() - 0.5, r.width(), 2), front)
+                    self._paint_front(p, r, front, dark)
                 elif i == self._hover:
                     hov = QColor(front)
                     hov.setAlphaF(0.55)
@@ -713,17 +887,27 @@ class _GenomeTabBar(QTabBar):
                                              r.height() - self.TOP_GAP - 6), 7, 7)
                 # a thin line after a tab, unless the one in front or under the mouse
                 # is on either side of it
-                if i < n - 1 and cur not in (i, i + 1) and self._hover not in (i, i + 1):
+                if i < n - 1 and cur not in (i, i + 1) and self._hover not in (i, i + 1) \
+                        and self._drag is None and not self._offs:
                     x = r.right() + 0.5
                     mid = r.top() + self.TOP_GAP + (r.height() - self.TOP_GAP) / 2
                     p.setPen(line)
                     p.drawLine(QRectF(x, mid - 8, 0, 16).topLeft(),
                                QRectF(x, mid - 8, 0, 16).bottomLeft())
+            if self.drop_x is not None:
+                # where a tab dragged in from elsewhere would go
+                accent = self.palette().color(self.palette().ColorRole.Highlight)
+                p.fillRect(QRectF(self.drop_x - 1, self.TOP_GAP + 3, 2,
+                                  self.height() - self.TOP_GAP - 8), accent)
             p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-            for i in range(n):
-                r = self.tabRect(i)
+            for i in self._paint_order():
+                r = self._draw_rect(i)
                 if not r.isValid():
                     continue
+                if i == self._drag:
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                    self._paint_front(p, r, front, dark)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
                 opt = QStyleOptionTab()
                 self.initStyleOption(opt, i)
                 opt.rect = r.adjusted(self.FOOT_R, self.TOP_GAP, -self.FOOT_R, 0)
@@ -759,12 +943,217 @@ class _GenomeTabBar(QTabBar):
             self.active = on
             self.update()
 
+    # ------------------------------------------------- dragging (Chrome-like)
+
+    DETACH_PX = 36          # pointer this far above or below the row: the tab leaves it
+    SLIDE_MS = 150          # tabs making room slide this long
+
+    def _draw_rect(self, i: int):
+        """Where tab ``i`` is drawn: its place, moved by a slide in progress."""
+        r = self.tabRect(i)
+        if i == self._drag:
+            return r.translated(int(self._drag_dx), 0)
+        off = self._offs.get(i)
+        return r.translated(int(round(off)), 0) if off else r
+
+    def _paint_order(self) -> list[int]:
+        """The sliding tab is drawn last, over its neighbours."""
+        order = [i for i in range(self.count()) if i != self._drag]
+        if self._drag is not None and 0 <= self._drag < self.count():
+            order.append(self._drag)
+        return order
+
+    def _place_buttons(self) -> None:
+        """Each × with its tab (also a sliding one)."""
+        for i in range(self.count()):
+            b = self.tabButton(i, QTabBar.ButtonPosition.RightSide)
+            if b is not None:
+                x = self._close_x(i)
+                if b.x() != x:
+                    b.move(x, b.y())
+                if i == self._drag:
+                    b.raise_()
+                # a × the dragged tab passes over is hidden (it sits on top otherwise)
+                under = self._drag is not None and i != self._drag and \
+                    self._draw_rect(self._drag).adjusted(self.FOOT_R, 0, -self.FOOT_R, 0) \
+                    .intersects(b.geometry())
+                if b.isHidden() != under:
+                    b.setVisible(not under)
+
+    def _start_slide_back(self) -> None:
+        """Animate every offset in ``_offs`` back to 0."""
+        from PySide6.QtCore import QEasingCurve, QVariantAnimation
+
+        if self._anim is not None:
+            self._anim.stop()
+        self._offs0 = dict(self._offs)
+        if not self._offs0:
+            return
+        anim = QVariantAnimation(self)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setDuration(self.SLIDE_MS)
+        anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        def step(v):
+            try:
+                k = 1.0 - float(v)
+                self._offs = {i: o * k for i, o in self._offs0.items()}
+                self._place_buttons()
+                self.update()
+            except Exception:  # noqa: BLE001, S110 - a Qt handler must not raise
+                pass
+
+        def done():
+            self._offs = {}
+            self._offs0 = {}
+            self._anim = None
+            try:
+                self._place_buttons()
+                self.update()
+            except Exception:  # noqa: BLE001, S110
+                pass
+        anim.valueChanged.connect(step)
+        anim.finished.connect(done)
+        self._anim = anim
+        anim.start()
+
+    def _slide(self, x: int) -> None:
+        """The dragged tab follows the pointer along the row; past the middle of a
+        neighbour the two change places and the neighbour slides over."""
+        i = self._drag
+        r = self.tabRect(i)
+        last = self.tabRect(self.count() - 1)
+        dx = max(-r.left(), min(x - self._grab_x, last.right() - r.right()))
+        while True:
+            j = None
+            if dx > 0 and i + 1 < self.count() and \
+                    r.right() + dx > self.tabRect(i + 1).center().x():
+                j = i + 1
+            elif dx < 0 and i > 0 and r.left() + dx < self.tabRect(i - 1).center().x():
+                j = i - 1
+            if j is None:
+                break
+            other_left = self.tabRect(j).left() + self._offs.get(j, 0)
+            offs = [self._offs.get(k, 0.0) for k in range(self.count())]
+            offs.insert(j, offs.pop(i))
+            self.moveTab(i, j)            # the page moves with it (QTabWidget)
+            self.setCurrentIndex(j)
+            nr = self.tabRect(j)
+            self._grab_x += nr.left() - r.left()
+            offs[i] = other_left - self.tabRect(i).left()
+            self._offs = {k: o for k, o in enumerate(offs) if o}
+            i, r = j, nr
+            self._drag = i
+            dx = x - self._grab_x
+            self._start_slide_back()
+        self._drag_dx = max(-r.left(), min(dx, self.tabRect(self.count() - 1).right()
+                                           - r.right()))
+        self._place_buttons()
+        self.update()
+
+    def _leaving(self, pos) -> bool:
+        return pos.y() < -self.DETACH_PX or pos.y() > self.height() + self.DETACH_PX
+
+    def _end_slide(self) -> None:
+        i = self._drag
+        self._drag = None
+        self._press = None
+        if i is not None and self._drag_dx:
+            self._offs[i] = self._offs.get(i, 0) + self._drag_dx
+        self._drag_dx = 0
+        self._start_slide_back()
+        self._place_buttons()
+        self.update()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position().toPoint()
+            i = self.tabAt(pos)
+            self._press = (i, pos) if i >= 0 else None
+        super().mousePressEvent(event)
+
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        pos = event.position().toPoint()
+        press = self._press
+        if press is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            try:
+                if self._drag is None and (pos - press[1]).manhattanLength() \
+                        >= QApplication.startDragDistance() and press[0] < self.count():
+                    self._drag = press[0]
+                    self._grab_x = press[1].x()
+                    if self._hover != -1:
+                        self._hover = -1
+                if self._drag is not None:
+                    owner = self.window()
+                    if self._leaving(pos) and hasattr(owner, "drag_tab_out") \
+                            and owner.can_drag_out():
+                        i = self._drag
+                        self._drag_dx = 0
+                        self._end_slide()
+                        owner.drag_tab_out(self, i)
+                        return
+                    self._slide(pos.x())
+                    return
+            except Exception:  # noqa: BLE001 - a Qt handler must not raise
+                import traceback
+
+                traceback.print_exc()
+                self._drag = None
         super().mouseMoveEvent(event)
-        i = self.tabAt(event.position().toPoint())
+        i = self.tabAt(pos)
         if i != self._hover:
             self._hover = i
             self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._drag is not None:
+            self._end_slide()
+            return
+        self._press = None
+        super().mouseReleaseEvent(event)
+
+    # a tab dragged in from another side or window
+    def _insert_at(self, x: float) -> tuple[int, float]:
+        """(index, mark x) where a tab dropped at ``x`` goes."""
+        n = self.count()
+        for i in range(n):
+            r = self.tabRect(i)
+            if x < r.center().x():
+                return i, r.left() + self.FOOT_R / 2
+        if n:
+            return n, self.tabRect(n - 1).right() - self.FOOT_R / 2
+        return 0, 4.0
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.acceptProposedAction()
+            self.dragMoveEvent(event)
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasFormat(TAB_MIME):
+            event.acceptProposedAction()
+            self.drop_x = self._insert_at(event.position().x())[1]
+            self.update()
+        else:
+            super().dragMoveEvent(event)
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self.drop_x = None
+        self.update()
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        self.drop_x = None
+        self.update()
+        if not event.mimeData().hasFormat(TAB_MIME) or not _TAB_DRAG:
+            super().dropEvent(event)
+            return
+        event.acceptProposedAction()
+        _TAB_DRAG["target"] = (self.window(), self.parentWidget(),
+                               self._insert_at(event.position().x())[0])
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         super().leaveEvent(event)
@@ -884,6 +1273,7 @@ class GenomeBrowserWindow(QMainWindow):
         self._linking = False
         self._title_tabs = False                   # tabs drawn up in the title bar (macOS)
         self.synteny = None                        # PAF link of the two sides (synteny_view)
+        _WINDOWS.append(self)
 
         # the genome drop-down (the breadcrumb chip of every tab, and File)
         self.genome_menu = QMenu(self)
@@ -971,7 +1361,7 @@ class GenomeBrowserWindow(QMainWindow):
         pane.setObjectName("GenomeTabs")
         pane.setDocumentMode(True)
         pane.setTabsClosable(False)     # the bar puts its own grey × on each tab
-        pane.setMovable(True)
+        pane.setMovable(False)          # the bar drags its tabs itself (Chrome-like)
         pane.setElideMode(Qt.TextElideMode.ElideMiddle)
         pane.currentChanged.connect(lambda _i, p=pane: self._on_tab_changed(p))
         pane.tabBarClicked.connect(lambda _i, p=pane: self._set_active(p))
@@ -996,7 +1386,8 @@ class GenomeBrowserWindow(QMainWindow):
         """One genome open: no tab bar (nothing to switch to or tell apart); two
         genomes, or two sides, bring it back with its + button."""
         panes = getattr(self, "_panes", [])
-        show = len(panes) > 1 or sum(p.count() for p in panes) > 1
+        show = len(panes) > 1 or sum(p.count() for p in panes) > 1 \
+            or bool(browser_windows(exclude=self))
         for p in panes:
             p.tabBar().setVisible(show)
             plus = self._new_tab_button(p)
@@ -1084,12 +1475,21 @@ class GenomeBrowserWindow(QMainWindow):
                 return True
         return super().eventFilter(obj, event)
 
+    def event(self, e) -> bool:  # noqa: D401
+        from PySide6.QtCore import QEvent
+
+        if e.type() == QEvent.Type.WindowActivate and self in _WINDOWS:
+            _WINDOWS.remove(self)              # used last: listed last
+            _WINDOWS.append(self)
+        return super().event(e)
+
     def showEvent(self, event) -> None:  # noqa: N802
         # before the first paint (the native window exists by now), so the tabs never
         # show for a moment under the window buttons
         if self._panes:
             self._update_tab_bars()
         super().showEvent(event)
+        QTimer.singleShot(0, _refresh_tab_rows)      # the others show their tab rows
         self._tidy_edit_menu_soon()
 
     def _fill_edit_menu(self) -> None:
@@ -1329,10 +1729,21 @@ class GenomeBrowserWindow(QMainWindow):
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         md = event.mimeData()
+        if md.hasFormat(TAB_MIME):
+            # a tab from another window may be dropped anywhere on this one (its tab
+            # row is hidden with one genome); on its own window it makes a new one
+            if _TAB_DRAG and _TAB_DRAG.get("win") is not self:
+                event.acceptProposedAction()
+            return
         if md.hasUrls() and any(u.isLocalFile() for u in md.urls()):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasFormat(TAB_MIME):
+            if _TAB_DRAG and _TAB_DRAG.get("win") is not self:
+                event.acceptProposedAction()
+                _TAB_DRAG["target"] = (self, self.active_pane, -1)
+            return
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 event.acceptProposedAction()
@@ -1366,17 +1777,39 @@ class GenomeBrowserWindow(QMainWindow):
             tab.holder.layout().addWidget(tab.placeholder)
         tab.placeholder.show()
 
-    def _make_panel(self, tab: _GenomeTab) -> ContigViewPanel:
-        panel = ContigViewPanel(None, tab.holder)
-        panel.openRequested.connect(self.openRequested)
-        panel.fileWritten.connect(self.fileWritten)
+    def _wire_panel(self, tab: _GenomeTab) -> None:
+        """Link a tab's view to this window (a tab dragged to another window is
+        linked there again, see adopt_tab)."""
+        panel = tab.panel
+        if panel is None:
+            return
+        self._unwire_panel(tab)
+        holder = tab.holder
+        tab.conns = [
+            panel.openRequested.connect(self.openRequested),
+            panel.fileWritten.connect(self.fileWritten),
+            panel.canvas.viewChanged.connect(lambda h=holder: self._on_view_changed(h)),
+        ]
         panel._crumbs.set_genome("Open genome" if tab.blank else _shown_name(tab.reference),
                                  self.genome_menu)
+
+    @staticmethod
+    def _unwire_panel(tab: _GenomeTab) -> None:
+        for c in tab.conns:
+            try:
+                QObject.disconnect(c)
+            except (RuntimeError, TypeError):
+                pass
+        tab.conns = []
+
+    def _make_panel(self, tab: _GenomeTab) -> ContigViewPanel:
+        panel = ContigViewPanel(None, tab.holder)
+        tab.panel = panel
+        self._wire_panel(tab)
         panel._set_browser_tabs(True)
         if tab.blank:
             self._blank_hint(panel)
         holder = tab.holder
-        panel.canvas.viewChanged.connect(lambda h=holder: self._on_view_changed(h))
         if tab.placeholder is not None:
             tab.placeholder.hide()
         holder.layout().addWidget(panel)
@@ -1482,10 +1915,17 @@ class GenomeBrowserWindow(QMainWindow):
 
     def _tab_menu(self, pane: QTabWidget, pos) -> None:
         bar = pane.tabBar()
-        index = bar.tabAt(pos)
+        menu = self.tab_menu_for(pane, bar.tabAt(pos))
+        if menu is not None:
+            menu.exec(bar.mapToGlobal(pos))
+
+    def tab_menu_for(self, pane: QTabWidget, index: int) -> QMenu | None:
+        """The right-click menu of tab ``index`` of ``pane``."""
         if index < 0:
-            return
+            return None
         tab = self._tab(index, pane)
+        if tab is None:
+            return None
         menu = QMenu(self)
         menu.addAction("Close", lambda: self.close_tab(pane.indexOf(tab.holder), pane))
         others = menu.addAction("Close other tabs", lambda: self._close_others(tab))
@@ -1502,10 +1942,20 @@ class GenomeBrowserWindow(QMainWindow):
                                  lambda: self.move_to_other_side(tab))
             act.setEnabled(pane.count() > 1)
         menu.addSeparator()
+        # Chrome-like: put the genome in another window, or in a window of its own
+        others = browser_windows(exclude=self)
+        if others:
+            sub = menu.addMenu("Move to window")
+            for w in others:
+                sub.addAction(w.window_label(), lambda w_=w: w_.adopt_tab(self, tab))
+        act = menu.addAction("Move to new window", lambda: self._tab_to_new_window(
+            tab, self.mapToGlobal(self.rect().topLeft()) + QPoint(160, 60)))
+        act.setEnabled(len(self._tabs) > 1)
+        menu.addSeparator()
         act = menu.addAction("Unload from memory", lambda: self.unload(tab))
         act.setEnabled(tab.panel is not None and tab not in self._visible_tabs())
         act.setToolTip("The tab stays; it loads again from its session when shown")
-        menu.exec(bar.mapToGlobal(pos))
+        return menu
 
     def move_to_other_side(self, tab: _GenomeTab | None = None) -> bool:
         """Put a tab on the other side, splitting the window when it has one side."""
@@ -1530,6 +1980,189 @@ class GenomeBrowserWindow(QMainWindow):
         if not tab.loaded and self.isVisible():
             QTimer.singleShot(0, self, lambda t=tab: self._ensure_loaded(t))
         return True
+
+    # ------------------------------------------ a tab to another side or window
+
+    def can_drag_out(self) -> bool:
+        """A tab may leave its row: to the other side, another window, or a new
+        window of its own; a window's last tab only to another window (the empty
+        window then closes, as in Chrome)."""
+        if self._closing:
+            return False
+        return len(self._tabs) > 1 or bool(browser_windows(exclude=self))
+
+    def drag_tab_out(self, bar: QTabBar, index: int) -> None:
+        """A tab pulled off its row, as in Chrome: it opens in a window of its own
+        that follows the pointer (a window's only genome: the window itself
+        follows); let go over another window's tab row (or this window's other
+        side) and it joins that row, the emptied window closing. The view moves as
+        it is: tracks, place, edits and undo stay, nothing loads again."""
+        from PySide6.QtGui import QCursor
+
+        pane = bar.parentWidget()
+        tab = self._tab(index, pane) if pane in self._panes else None
+        if tab is None or _FOLLOW:
+            return
+        pos = QCursor.pos()
+        win = self._tab_to_new_window(tab, pos) if len(self._tabs) > 1 else self
+        if win is None:
+            return
+        _WindowFollow(win, tab).start()
+
+    def _finish_tab_drag(self, tab: _GenomeTab, target, pos) -> None:
+        try:
+            if tab not in self._tabs.values():
+                return
+            if target is None:
+                if len(self._tabs) > 1:
+                    self._tab_to_new_window(tab, pos)
+                return
+            win, pane, index = target
+            if win is self:
+                self._move_tab(tab, pane, index)
+            elif hasattr(win, "adopt_tab"):
+                win.adopt_tab(self, tab, pane, index)
+        except Exception:  # noqa: BLE001 - a Qt handler must not raise
+            import traceback
+
+            traceback.print_exc()
+
+    def _move_tab(self, tab: _GenomeTab, pane: QTabWidget, index: int) -> None:
+        """A tab to ``index`` of ``pane`` of this window (the other side, or another
+        place on its own row)."""
+        src, i = self._tab_place(tab)
+        if src is None or pane not in self._panes:
+            return
+        if src is pane:
+            if index < 0 or index > pane.count():
+                index = pane.count()
+            if index > i:
+                index -= 1
+            if index != i:
+                pane.tabBar().moveTab(i, index)
+            pane.setCurrentIndex(pane.indexOf(tab.holder))
+            return
+        src.removeTab(i)
+        j = pane.insertTab(index, tab.holder, tab.reference.name)
+        self._label_tab(tab)
+        pane.setCurrentIndex(j)
+        tab.hidden_since = None
+        self._set_active(pane)
+        if src.count() == 0:
+            self._remove_pane(src)
+        if not tab.loaded and self.isVisible():
+            QTimer.singleShot(0, self, lambda t=tab: self._ensure_loaded(t))
+
+    def release_tab(self, tab: _GenomeTab) -> bool:
+        """Take a tab off this window (it goes to another one), view and all."""
+        pane, i = self._tab_place(tab)
+        if pane is None:
+            return False
+        last = len(self._tabs) <= 1
+        if self.synteny is not None:
+            self.remove_synteny()
+        self._unwire_panel(tab)
+        pane.removeTab(i)
+        self._tabs.pop(id(tab.holder), None)
+        if last:
+            # its last genome went to another window: this one closes (Chrome)
+            QTimer.singleShot(0, self, self.close)
+            return True
+        if pane.count() == 0:
+            self._remove_pane(pane)
+        self._after_switch()
+        return True
+
+    def adopt_tab(self, src: "GenomeBrowserWindow", tab: _GenomeTab,
+                  pane: QTabWidget | None = None, index: int = -1) -> bool:
+        """Take ``tab`` from window ``src`` into ``pane`` (at ``index``) of this one;
+        its view comes along as it is (tracks, place, edits, undo)."""
+        pane = pane if pane in self._panes else self.active_pane
+        if tab.blank:
+            mine = next((t for t in self._tabs.values() if t.blank), None)
+            if mine is not None:             # one blank tab at most: show this one's
+                src.close_tab(*reversed(src._tab_place(tab)))
+                self.activate(mine)
+                return True
+        if not src.release_tab(tab):
+            return False
+        holder = tab.holder
+        self._tabs[id(holder)] = tab
+        j = pane.insertTab(index, holder, tab.reference.name)
+        self._label_tab(tab)
+        self._wire_panel(tab)
+        tab.hidden_since = None
+        pane.setCurrentIndex(j)
+        self._set_active(pane)
+        if not tab.blank:
+            self._drop_blank()
+        if tab.panel is not None:
+            tab.panel.show()
+        if not tab.loaded and self.isVisible():
+            QTimer.singleShot(0, self, lambda t=tab: self._ensure_loaded(t))
+        self.raise_()
+        self.activateWindow()
+        return True
+
+    def window_label(self) -> str:
+        """How this window is named in "Move to window": its genomes."""
+        names = ["No genome" if t.blank else _shown_name(t.reference)
+                 for t in self.genome_tabs()]
+        if not names:
+            return "Empty window"
+        front = self._tab()
+        first = names[0] if front is None else (
+            "No genome" if front.blank else _shown_name(front.reference))
+        more = len(names) - 1
+        return first if not more else f"{first} (and {more} more)"
+
+    # set by the app's window manager: a new browser window set up like the others
+    new_window = None
+
+    def _tab_to_new_window(self, tab: _GenomeTab, pos):
+        """A tab dropped away from every tab row: a window of its own, the size of
+        this one, with the tab under the pointer."""
+        maker = self.new_window
+        win = maker() if callable(maker) else None
+        if win is None:
+            win = GenomeBrowserWindow(None, None)
+            win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            win.setStyleSheet(self.styleSheet())
+            win.openRequested.connect(self.openRequested)
+            win.new_window = self.new_window
+        win.resize(self.size())
+        win.move(max(0, pos.x() - 120), max(0, pos.y() - 14))
+        if not win.adopt_tab(self, tab):
+            win.close()
+            return None
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        for t in win._visible_tabs():
+            win._ensure_loaded(t)
+        # its menus as a window opened with a genome has them (it began blank)
+        try:
+            win._fill_file_menu()
+            win._fill_tracks_menu()
+            win.panel.genes.fill_menu(win.curation_menu)
+        except Exception:  # noqa: BLE001, S110 - they fill again when opened
+            pass
+        win._place_under(pos)
+        return win
+
+    def _place_under(self, pos) -> None:
+        """Move the window so its first tab sits under the global point ``pos``."""
+        self._follow_offset = self.tab_anchor()
+        self.move(pos - self._follow_offset)
+
+    def tab_anchor(self) -> QPoint:
+        """Offset from the window's position to the middle of its tab in front."""
+        frame = self.geometry().topLeft() - self.pos()
+        bar = self.active_pane.tabBar()
+        if bar.isVisible() and bar.count():
+            r = bar.tabRect(max(0, bar.currentIndex()))
+            return frame + bar.mapTo(self, r.center())
+        return QPoint(140, 14)
 
     def unsplit(self) -> None:
         """All tabs back on one side."""
@@ -2226,15 +2859,22 @@ class GenomeBrowserWindow(QMainWindow):
             QApplication.instance().focusChanged.disconnect(self._on_focus_changed)
         except (RuntimeError, TypeError):
             pass
-        # reopened as tabs (and sides) next time
-        QSettings().setValue(LAYOUT_KEY, json.dumps(self._layout()))
+        # reopened as tabs (and sides) next time (not by a window emptied by a tab
+        # dragged to another one)
+        if self._tabs:
+            QSettings().setValue(LAYOUT_KEY, json.dumps(self._layout()))
+        QTimer.singleShot(0, _refresh_tab_rows)
+        # another window takes over at once: on macOS the menu bar is the active
+        # window's, and with none made active it stayed empty (qian 2026-12-16)
+        QTimer.singleShot(0, _activate_a_window)
         current = self._tab()
         if current is not None and not current.blank:
             remember_session(current.session)
         for t in self.genome_tabs():
             if t.panel is not None:
                 self._shutdown_panel(t.panel)
-        QSettings().setValue(_GEOMETRY_KEY, self.saveGeometry())
+        if self._tabs:
+            QSettings().setValue(_GEOMETRY_KEY, self.saveGeometry())
         # offscreen GPU rect widget can otherwise keep the process (and dock icon) alive
         from editbrowser.ui import gpu_rects
 

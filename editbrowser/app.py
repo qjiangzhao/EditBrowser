@@ -155,15 +155,24 @@ class WindowManager(QObject):
             return
         app = QApplication.instance()
         app.setQuitOnLastWindowClosed(False)
+        win = self._new_window(session, reference)
+        win.open_session()
+        app.setQuitOnLastWindowClosed(True)
+
+    def _new_window(self, session: Path | None, reference: Path | None) -> QMainWindow:
+        """A browser window, set up but not shown yet (also for a tab dragged out of
+        a window, Chrome-like)."""
+        from editbrowser.widgets.genome_browser_window import GenomeBrowserWindow
+
         win = GenomeBrowserWindow(session, reference, None)
         win.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         win.setStyleSheet(self._style())
         win.openRequested.connect(self._open_file)
         win.genomeRequested.connect(lambda s_, w_=win: self._on_genome_requested(w_, s_))
         win.destroyed.connect(self._on_window_destroyed)
+        win.new_window = lambda: self._new_window(None, None)
         self.windows.append(win)
-        win.open_session()
-        app.setQuitOnLastWindowClosed(True)
+        return win
 
     def _on_genome_requested(self, win, path) -> None:
         """A window asks for another genome (its drop-down, File > Open, the + of a tab
@@ -327,6 +336,10 @@ def restart_app() -> bool:
 
     app = QApplication.instance()
     if app is None:
+        return False
+    if "PYTEST_CURRENT_TEST" in os.environ:
+        # never from a test: it started real EditBrowser apps that wrote the
+        # user's own settings (Settings closed with a GPU change, 2026-12-16)
         return False
     for w in list(QApplication.topLevelWidgets()):
         try:

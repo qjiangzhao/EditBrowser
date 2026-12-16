@@ -36,6 +36,16 @@ def _own_settings(tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_restart(monkeypatch):
+    """Closing Settings after a GPU change asks to restart, and the tests answer Yes:
+    that started real EditBrowser apps (with the user's own settings). Never here."""
+    import editbrowser.app as app_mod
+
+    monkeypatch.setattr(app_mod, "restart_app", lambda: False)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _rail_starts_on_browse(_own_settings):
     """Every test starts with the rail on its Browse page, unfolded (the page in
     front is remembered between runs of the app)."""

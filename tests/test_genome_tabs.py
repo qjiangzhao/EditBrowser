@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 
 from editbrowser.backends import genome_tracks as gt
@@ -700,3 +700,236 @@ def test_plus_sits_close_to_the_last_tab(qapp, manager, genomes):
     bar._place_plus()
     gap = plus.geometry().center().x() - bar.tabRect(bar.count() - 1).right()
     assert 0 < gap <= 10
+
+
+def _mouse(bar, kind, x, y, buttons):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    btn = Qt.MouseButton.LeftButton if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton
+    ev = QMouseEvent(kind, QPointF(x, y), bar.mapToGlobal(QPointF(x, y)), btn, buttons,
+                     Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(bar, ev)
+
+
+def _three_tabs(qapp, manager, genomes):
+    a, b, c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
+    win.genomeRequested.emit(b)
+    win.genomeRequested.emit(c)
+    win.resize(1200, 700)
+    win.show()
+    qapp.processEvents()
+    return win
+
+
+def test_dragged_tab_slides_and_takes_its_new_place(qapp, manager, genomes):
+    """Dragging a tab moves it under the pointer (Chrome-like), drawn by the bar
+    itself: Qt's own moving-tab picture (a second name with a blue line) is off."""
+    win = _three_tabs(qapp, manager, genomes)
+    pane = win.tab_widget
+    bar = pane.tabBar()
+    assert not pane.isMovable()
+    names = [bar.tabText(i) for i in range(3)]
+    r0, r1 = bar.tabRect(0), bar.tabRect(1)
+    y = r0.center().y()
+    L = Qt.MouseButton.LeftButton
+    _mouse(bar, QEvent.Type.MouseButtonPress, r0.center().x(), y, L)
+    _mouse(bar, QEvent.Type.MouseMove, r0.center().x() + 20, y, L)
+    assert bar._drag == 0 and bar._draw_rect(0).left() == r0.left() + 20
+    # past the middle of the next tab: they change places, the page comes along
+    x = r1.right() - 2
+    _mouse(bar, QEvent.Type.MouseMove, x, y, L)
+    assert [bar.tabText(i) for i in range(3)] == [names[1], names[0], names[2]]
+    assert bar._drag == 1 and bar.currentIndex() == 1
+    assert win._tab(1, pane).reference.name == names[0]
+    # the dragged tab is still drawn under the pointer
+    assert abs(bar._draw_rect(1).center().x() - (x - (r0.center().x() - r0.center().x()))) \
+        <= r0.width()
+    _mouse(bar, QEvent.Type.MouseButtonRelease, x, y, Qt.MouseButton.NoButton)
+    assert bar._drag is None
+    qapp.processEvents()
+
+
+def test_tab_pulled_off_the_row_starts_a_drag_out(qapp, manager, genomes, monkeypatch):
+    win = _three_tabs(qapp, manager, genomes)
+    bar = win.tab_widget.tabBar()
+    seen = []
+    monkeypatch.setattr(win, "drag_tab_out", lambda b, i: seen.append((b, i)))
+    r = bar.tabRect(2)
+    L = Qt.MouseButton.LeftButton
+    _mouse(bar, QEvent.Type.MouseButtonPress, r.center().x(), r.center().y(), L)
+    _mouse(bar, QEvent.Type.MouseMove, r.center().x() + 10, r.center().y(), L)
+    _mouse(bar, QEvent.Type.MouseMove, r.center().x() + 10, bar.height() + 80, L)
+    assert seen == [(bar, 2)]
+
+
+def test_tab_dropped_away_gets_its_own_window_with_its_view(qapp, manager, genomes):
+    """A tab dragged out of the row: a new window with the same view (no reload)."""
+    from PySide6.QtCore import QPoint
+
+    win = _three_tabs(qapp, manager, genomes)
+    tab = win._tab(1)
+    win.activate(tab)
+    qapp.processEvents()
+    win._ensure_loaded(tab)
+    qapp.processEvents()
+    panel = tab.panel
+    assert panel is not None
+    win._finish_tab_drag(tab, None, QPoint(300, 300))
+    qapp.processEvents()
+    browsers = [w for w in manager.windows if w.isVisible()]
+    assert len(browsers) == 2
+    new = [w for w in browsers if w is not win][0]
+    assert len(win._tabs) == 2 and tab not in win._tabs.values()
+    assert list(new._tabs.values()) == [tab] and tab.panel is panel
+    assert panel.window() is new and not any(t.blank for t in new._tabs.values())
+    # the view now talks to its new window
+    got_old, got_new = [], []
+    win.openRequested.connect(got_old.append)
+    new.openRequested.connect(got_new.append)
+    panel.openRequested.emit("x.rvgb")
+    assert got_new == ["x.rvgb"] and got_old == []
+    # and the new window opens genomes as tabs of its own
+    assert callable(new.new_window)
+
+
+def test_tab_dropped_on_another_window_joins_its_row(qapp, manager, genomes):
+    from PySide6.QtCore import QPoint
+
+    win = _three_tabs(qapp, manager, genomes)
+    first = win._tab(0)
+    win._finish_tab_drag(first, None, QPoint(200, 200))
+    qapp.processEvents()
+    other = [w for w in manager.windows if w is not win and w.isVisible()][0]
+    moving = win._tab(0)
+    win._finish_tab_drag(moving, (other, other.tab_widget, 0), QPoint(0, 0))
+    qapp.processEvents()
+    assert other.genome_tabs()[0] is moving and len(other._tabs) == 2
+    assert len(win._tabs) == 1
+
+
+def test_tab_dropped_on_the_other_side_moves_there(qapp, manager, genomes):
+    from PySide6.QtCore import QPoint
+
+    win = _three_tabs(qapp, manager, genomes)
+    win.move_to_other_side(win._tab(2))
+    qapp.processEvents()
+    left, right = win._panes
+    t = win._tab(0, left)
+    win._finish_tab_drag(t, (win, right, 0), QPoint(0, 0))
+    assert right.indexOf(t.holder) == 0 and left.count() == 1
+    # on its own row: a new place
+    t2 = win._tab(1, right)
+    win._finish_tab_drag(t2, (win, right, 0), QPoint(0, 0))
+    assert right.indexOf(t2.holder) == 0
+
+
+def _gone(w) -> bool:
+    from shiboken6 import isValid
+
+    return not isValid(w) or not w.isVisible()
+
+
+def _two_windows(qapp, manager, genomes):
+    from PySide6.QtCore import QPoint
+
+    win = _three_tabs(qapp, manager, genomes)
+    win._finish_tab_drag(win._tab(0), None, QPoint(200, 200))
+    qapp.processEvents()
+    qapp.processEvents()
+    other = [w for w in manager.windows if w is not win and w.isVisible()][0]
+    return win, other
+
+
+def test_one_genome_window_shows_its_tab_while_another_window_is_open(qapp, manager,
+                                                                       genomes):
+    """Chrome-like: a window with one genome keeps a tab to drag back or right-click
+    while another window is open; alone again, the tab row goes."""
+    win, other = _two_windows(qapp, manager, genomes)
+    assert len(other._tabs) == 1 and other.tab_widget.tabBar().isVisible()
+    # its last tab may leave for the other window, which it then joins; the empty
+    # window closes
+    assert other.can_drag_out()
+    moving = other._tab(0)
+    other._finish_tab_drag(moving, (win, win.tab_widget, 1), QPoint(0, 0))
+    qapp.processEvents()
+    qapp.processEvents()
+    assert win.genome_tabs()[1] is moving and len(win._tabs) == 3
+    assert _gone(other)
+    qapp.processEvents()
+    assert win.tab_widget.tabBar().isVisible()          # three genomes
+
+
+def test_last_tab_dropped_nowhere_stays(qapp, manager, genomes):
+    win, other = _two_windows(qapp, manager, genomes)
+    t = other._tab(0)
+    other._finish_tab_drag(t, None, QPoint(50, 50))
+    qapp.processEvents()
+    assert other.isVisible() and other._tab(0) is t
+
+
+def test_tab_menu_moves_a_genome_to_another_window_or_a_new_one(qapp, manager, genomes):
+    win, other = _two_windows(qapp, manager, genomes)
+    menu = other.tab_menu_for(other.tab_widget, 0)
+    texts = [a.text() for a in menu.actions()]
+    assert "Move to window" in texts and "Move to new window" in texts
+    new_act = [a for a in menu.actions() if a.text() == "Move to new window"][0]
+    assert not new_act.isEnabled()                      # its only genome
+    sub = [a for a in menu.actions() if a.text() == "Move to window"][0].menu()
+    assert [a.text() for a in sub.actions()] == [win.window_label()]
+    moving = other._tab(0)
+    sub.actions()[0].trigger()
+    qapp.processEvents()
+    qapp.processEvents()
+    assert moving in win.genome_tabs() and _gone(other)
+    # and back out of a window with several genomes into a new window
+    menu = win.tab_menu_for(win.tab_widget, 0)
+    new_act = [a for a in menu.actions() if a.text() == "Move to new window"][0]
+    assert new_act.isEnabled()
+    new_act.trigger()
+    qapp.processEvents()
+    assert len([w for w in manager.windows if w.isVisible()]) == 2
+
+
+def test_pulled_out_tab_window_follows_the_pointer_and_drops_back(qapp, manager, genomes):
+    """Chrome-like: the pulled-out tab is a window following the pointer; over another
+    window's tab row a line shows where it goes, let go there and it joins it."""
+    from editbrowser.widgets import genome_browser_window as gbw
+
+    win = _three_tabs(qapp, manager, genomes)
+    tab = win._tab(2)
+    new = win._tab_to_new_window(tab, QPoint(400, 300))
+    qapp.processEvents()
+    assert new is not None and new._tab(0) is tab
+    follow = gbw._WindowFollow(new, tab)
+    follow.start()
+    far = QPoint(2000, 1500)
+    follow.move_to(far)
+    assert new.pos() == far - follow.off and follow.target is None
+    bar = win.tab_widget.tabBar()
+    over = bar.mapToGlobal(bar.tabRect(0).center() - QPoint(10, 0))
+    follow.move_to(over)
+    assert follow.target is not None and follow.target[0] is win
+    assert bar.drop_x is not None
+    follow.finish(over)
+    qapp.processEvents()
+    qapp.processEvents()
+    assert win.genome_tabs()[0] is tab and len(win._tabs) == 3
+    assert _gone(new) and bar.drop_x is None and not gbw._FOLLOW
+
+
+def test_window_let_go_away_from_tab_rows_stays_where_it_is(qapp, manager, genomes):
+    from editbrowser.widgets import genome_browser_window as gbw
+
+    win = _three_tabs(qapp, manager, genomes)
+    tab = win._tab(1)
+    new = win._tab_to_new_window(tab, QPoint(400, 300))
+    follow = gbw._WindowFollow(new, tab)
+    follow.start()
+    follow.move_to(QPoint(1500, 900))
+    follow.finish(QPoint(1500, 900))
+    qapp.processEvents()
+    assert new.isVisible() and new._tab(0) is tab and len(win._tabs) == 2
