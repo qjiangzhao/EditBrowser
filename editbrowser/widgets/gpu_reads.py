@@ -175,15 +175,25 @@ def _record_marks(placed, ref: str, gap_over, by_quality: bool):
     marks = getattr(gt._RS, "read_marks", None)
     if marks is None or not placed:
         return None
-    rec_type = gt._RS.Record
-    segs = []
-    for it, _y in placed:
-        seg = getattr(it, "seg", None)
-        if type(it) is not gt.BamItem or type(seg) is not rec_type:
-            return None
-        segs.append(seg)
-    return marks(segs, gt._reference_codes(ref) if ref else None,
-                 -1 if gap_over is None else int(gap_over), bool(by_quality))
+    try:
+        # anything but the compiled reader's records (pysam reads, other items) is
+        # refused by the call itself: no per-read type check here
+        segs = [it.seg for it, _y in placed]
+        return marks(segs, gt._reference_codes(ref) if ref else None,
+                     -1 if gap_over is None else int(gap_over), bool(by_quality))
+    except (AttributeError, TypeError):
+        return None
+
+
+def _row_ys(placed, d) -> np.ndarray:
+    """The row y of each placed read (kept with ``d``: bars and marks both ask)."""
+    ys = d.get("_ys") if d is not None else None
+    if ys is None or len(ys) != len(placed):
+        ys = np.fromiter((float(y) for _it, y in placed), dtype=np.float64,
+                         count=len(placed))
+        if d is not None:
+            d["_ys"] = ys
+    return ys
 
 
 # ------------------------------------------------------------------- building chunks
@@ -239,10 +249,18 @@ def _build(view, t, c: int, base_key) -> _Chunk:
     pairs = t.pairs and not squished and not collapsed
     chrom = t.resolve(m.ref_id)
     placed = _chunk_reads(view, t, c0, c1)
-    d = _record_marks(placed, "", gap_over, False) if FAST_BUILD else None
+    d = None
+    if FAST_BUILD:
+        # the marks of this chunk come from the same compiled call when they show
+        # (mismatches and insertions do not depend on gap_over): one call, not two
+        ref = (m.reference or "") if _marks_shown(view, t)[0] else ""
+        by_quality = bool(st.get("shade_quality", True)) if ref else False
+        d = _record_marks(placed, ref, gap_over, by_quality)
+        view._gpu_marks_d = (placed, ref, by_quality, d) if ref and d is not None else None
     if d is not None:
         return _build_fast(view, t, c0, placed, d, color_of, shade, shade_sec,
-                           clip_min, gap_over, pairs, chrom, collapsed, squished, body)
+                           clip_min, gap_over, pairs, chrom, collapsed, squished, body,
+                           st.get("color_by", style.COLOR_STRAND) == style.COLOR_STRAND)
     gtv._prime_marks([it for it, _y in placed], "", gap_over, False)
     fills: dict = {}
     key_ix: dict = {}
@@ -309,31 +327,57 @@ def _build(view, t, c: int, base_key) -> _Chunk:
 
 
 def _build_fast(view, t, c0, placed, d, color_of, shade, shade_sec, clip_min, gap_over,
-                pairs, chrom, collapsed, squished, body) -> "_Chunk":
+                pairs, chrom, collapsed, squished, body,
+                strand_colors: bool = False) -> "_Chunk":
     """``_build`` from the flat arrays of ``_record_marks``: the per-read Python is
     only the colour, shade, strand and mate (and the mates only for pairs)."""
     n = len(placed)
     items = [it for it, _y in placed]
-    ys = np.fromiter((float(y) for _it, y in placed), dtype=np.float64, count=n)
+    ys = _row_ys(placed, d)
     starts = np.fromiter((it.start for it in items), dtype=np.int64, count=n)
     ends = np.fromiter((it.end for it in items), dtype=np.int64, count=n)
     fills: dict = {}
     key_ix: dict = {}
-    kis = np.empty(n, np.int64)
-    rev = np.empty(n, bool)
-    for i, it in enumerate(items):
-        faint = (shade_sec and it.secondary) or (
-            shade and it.mapq is not None and it.mapq == 0)
-        key = (color_of(it), faint)
+
+    def fill_ix(key) -> int:
         ki = key_ix.get(key)
         if ki is None:
             q = QColor(key[0])
-            if faint:
+            if key[1]:
                 q.setAlpha(gtv._SECONDARY_ALPHA)
             fills[key] = _rgba(q)
             ki = key_ix[key] = len(key_ix)
-        kis[i] = ki
-        rev[i] = it.strand == "-"
+        return ki
+
+    flag = d.get("flag")
+    if flag is not None and len(flag) == n:
+        # the compiled reader gave FLAG and MAPQ: strand, faint reads and (colour by
+        # strand) the colours for all reads at once (API 6)
+        flag = np.asarray(flag)
+        rev = (flag & 16) != 0
+        faint = np.zeros(n, bool)
+        if shade_sec:
+            faint |= (flag & 0x900) != 0
+        if shade:
+            faint |= np.asarray(d["mapq"]) == 0
+        if strand_colors:
+            kis = (rev.astype(np.int64) * 2 + faint)
+            used = np.unique(kis)
+            remap = np.zeros(4, np.int64)
+            for k in used.tolist():
+                remap[k] = fill_ix((style.REV if k >= 2 else style.FWD, bool(k & 1)))
+            kis = remap[kis]
+        else:
+            kis = np.fromiter((fill_ix((color_of(it), bool(f))) for it, f in
+                               zip(items, faint.tolist())), dtype=np.int64, count=n)
+    else:
+        kis = np.empty(n, np.int64)
+        rev = np.empty(n, bool)
+        for i, it in enumerate(items):
+            faint = (shade_sec and it.secondary) or (
+                shade and it.mapq is not None and it.mapq == 0)
+            kis[i] = fill_ix((color_of(it), faint))
+            rev[i] = it.strand == "-"
     lo = c0
     hi = max(c0, int(ends.max())) if n else c0
     mate: list = []
@@ -463,7 +507,13 @@ def _build_marks(view, t, ch: _Chunk, c: int) -> None:
     show_mods = bool(st.get("show_mods", True))
     ins_min = max(0, int(getattr(view, "ins_over", gtv.INDEL_OVER) or 0)) + 1
     placed = _chunk_reads(view, t, c0, c1)
-    d = _record_marks(placed, ref, None, by_quality) if FAST_BUILD else None
+    got = getattr(view, "_gpu_marks_d", None)
+    if FAST_BUILD and got is not None and got[0] is placed and got[1] is ref \
+            and got[2] == by_quality:
+        d = got[3]                        # made with the bars of this chunk
+    else:
+        d = _record_marks(placed, ref, None, by_quality) if FAST_BUILD else None
+    view._gpu_marks_d = None
     if d is None:
         gtv._prime_marks([it for it, _y in placed], ref, None, by_quality)
     colors = view._colors
@@ -471,8 +521,7 @@ def _build_marks(view, t, ch: _Chunk, c: int) -> None:
     ins_pos, ins_len, ins_y = [], [], []
     mods = []
     if d is not None:
-        ys = np.fromiter((float(y) for _it, y in placed), dtype=np.float64,
-                         count=len(placed))
+        ys = _row_ys(placed, d)
         mo = np.asarray(d["mm_off"], np.int64)
         if ref and mo[-1] > 0:
             mis_pos.append(np.asarray(d["mp"][:mo[-1]]))
@@ -487,11 +536,16 @@ def _build_marks(view, t, ch: _Chunk, c: int) -> None:
         if show_mods:
             # most files carry no MM tags: asking the record first skips the per-read
             # work (_mod_arrays's own import alone was a third of a wide view's build)
-            for it, yoff in placed:
-                seg = it.seg
-                if not (seg.has_tag("MM") or seg.has_tag("Mm")) and \
-                        getattr(it, "_mod", None) is None:
-                    continue
+            hm = d.get("has_mm")
+            pick = (np.flatnonzero(np.asarray(hm)).tolist()
+                    if hm is not None and len(hm) == len(placed) else None)
+            for i_ in (pick if pick is not None else range(len(placed))):
+                it, yoff = placed[i_]
+                if pick is None:
+                    seg = it.seg
+                    if not (seg.has_tag("MM") or seg.has_tag("Mm")) and \
+                            getattr(it, "_mod", None) is None:
+                        continue
                 arr = gtv._mod_arrays(it)
                 if arr is not None and len(arr[0]):
                     mods.append((*arr, float(yoff)))

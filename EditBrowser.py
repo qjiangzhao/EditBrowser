@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 _HANDED_OVER = "EDITBROWSER_LAUNCHED"
 _BUNDLED = "EDITBROWSER_BUNDLED"           # set inside the app bundle: do not start it again
 _LIBS = "import numpy, PySide6.QtWidgets"
-_RUST_API = 5                            # rust/src/lib.rs "API": built again when older
+_RUST_API = 6                            # rust/src/lib.rs "API": built again when older
 _PROBE = _LIBS + f", editbrowser_rs; assert editbrowser_rs.API >= {_RUST_API}"
 _RUST_HELP = ("EditBrowser needs its Rust helpers and could not build them. Install Rust "
               "from https://rustup.rs, then run rust/build.sh in "

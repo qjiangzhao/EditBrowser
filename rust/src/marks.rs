@@ -21,6 +21,11 @@ pub struct Marks {
     pub il: Vec<i64>,
     pub clip_l: Vec<i64>,
     pub clip_r: Vec<i64>,
+    /// per read: FLAG, MAPQ and whether it carries base modifications (MM / Mm),
+    /// so colours, faint reads and the modification pass need no Python per read
+    pub flag: Vec<u16>,
+    pub mapq: Vec<u8>,
+    pub has_mm: Vec<u8>,
 }
 
 /// Opacity step (0-8) of a mismatch for its base quality: faint below 5, full from 20
@@ -75,6 +80,9 @@ pub fn read_marks(records: &[&[u8]], refb: &[u8], with_ref: bool, gap_over: i64,
         m.il.extend(p.il);
         m.clip_l.extend(p.clip_l);
         m.clip_r.extend(p.clip_r);
+        m.flag.extend(p.flag);
+        m.mapq.extend(p.mapq);
+        m.has_mm.extend(p.has_mm);
     }
     m
 }
@@ -92,6 +100,9 @@ fn marks_of(records: &[&[u8]], refb: &[u8], with_ref: bool, gap_over: i64,
     let mut hits: Vec<(i64, u8, i64)> = Vec::new();
     for data in records {
         let rec = Rec(data);
+        m.flag.push(rec.flag());
+        m.mapq.push(rec.mapq());
+        m.has_mm.push((rec.aux_find(b"MM").is_some() || rec.aux_find(b"Mm").is_some()) as u8);
         let cig = rec.cigar();
         let start = rec.pos();
         // pysam get_blocks; none: the read's whole span (BamItem.ref_blocks)

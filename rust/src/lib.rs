@@ -582,6 +582,9 @@ fn read_marks<'py>(py: Python<'py>, records: Vec<PyRef<'py, Record>>,
     d.set_item("il", m.il.into_pyarray(py))?;
     d.set_item("clip_l", m.clip_l.into_pyarray(py))?;
     d.set_item("clip_r", m.clip_r.into_pyarray(py))?;
+    d.set_item("flag", m.flag.into_pyarray(py))?;
+    d.set_item("mapq", m.mapq.into_pyarray(py))?;
+    d.set_item("has_mm", m.has_mm.into_pyarray(py))?;
     Ok(d)
 }
 
@@ -648,7 +651,7 @@ fn collapse_ins<'py>(py: Python<'py>, x: PyReadonlyArray1<f64>, y: PyReadonlyArr
 #[pymodule]
 fn editbrowser_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
-    m.add("API", 5)?;
+    m.add("API", 6)?;
     m.add_class::<BamFile>()?;
     m.add_class::<Record>()?;
     m.add_class::<TileReads>()?;
