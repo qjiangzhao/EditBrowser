@@ -1,5 +1,6 @@
-"""Several genomes in one window: tabs, two sides (split view), linked navigation,
-opening sessions from the Sessions rail, and unloading hidden tabs."""
+"""Several genomes in one window: tabs, a genome split into sides (up to six views of
+it inside its tab), linked navigation, opening sessions from the Sessions rail, the
+question before a tab closes, and unloading hidden tabs."""
 
 from __future__ import annotations
 
@@ -80,7 +81,7 @@ def test_another_genome_opens_as_a_tab_of_the_same_window(qapp, manager, genomes
     win.genomeRequested.emit(b)
     assert len(manager._visible()) == 1
     assert _names(win) == ["Csat_v2.fa", "Ccart_v1.fa"]
-    assert win.windowTitle() == "EditBrowser — Ccart_v1.fa"
+    assert win.windowTitle() == "Ccart_v1.fa"
     assert win.reference == b and win.session == _session(b)
     assert _wait(qapp, lambda: win._tab().loaded and win.panel.canvas.model is not None)
     # a genome that is open comes forward instead of opening twice
@@ -203,11 +204,10 @@ def test_tab_in_front_joins_the_bar_below_like_chrome(qapp, manager, genomes):
         bar.tabText(1))
     close = bar.tabButton(1, QTabBar.ButtonPosition.RightSide).geometry()
     assert 0 <= close.left() - name_end <= bar.CLOSE_GAP + 2
-    # split: only the active side's tab in front is bold
-    assert win.move_to_other_side() and win.split
+    # one tab row: split, the genome's sides are in its tab, the row stays as it is
+    assert win.add_side() is not None and win.split and len(win._panes) == 1
     qapp.processEvents()
-    actives = [p.tabBar().active for p in win._panes]
-    assert sorted(actives) == [False, True]
+    assert win._panes[0].tabBar().active
 
 
 def test_many_tabs_keep_the_plus_after_the_last_tab(qapp, manager, genomes, tmp_path):
@@ -258,31 +258,50 @@ def test_a_long_genome_name_makes_no_very_wide_tab(qapp, manager, genomes, tmp_p
     assert long.name in bar.tabToolTip(i)
 
 
-def test_closing_a_tab_of_a_split_window_goes_back_to_one_side(qapp, manager, genomes):
-    """Split: × on a tab of either side closes it and the window is one side again
-    (the side's other tabs join the other side). Open to split window is grey then."""
+def test_closing_a_tab_asks_first_and_takes_its_sides(qapp, manager, genomes, monkeypatch):
+    """qian 2026-12-16: closing a tab asks Close / Save session as… / Cancel (not for
+    the blank tab); Close other tabs asks once; a tab's sides close with it."""
+    from PySide6.QtWidgets import QTabBar
+
+    from editbrowser.widgets import genome_browser_window as gbw
+
     a, b, c = genomes
     manager.open_path(a)
     win = manager.windows[0]
     for f in (b, c):
         win.genomeRequested.emit(f)
     win.show()
+    tab_a = win._tab_of_session(_session(a))
+    win.activate(tab_a)
+    assert _wait(qapp, lambda: tab_a.loaded)
+    side = win.add_side()
+    assert side in tab_a.sides
+    asked = []
+    monkeypatch.setattr(gbw, "ask_close_tab",
+                        lambda w, name, can_save=True: asked.append(name) or "cancel")
+    pane = win._panes[0]
+    pane.tabBar().tabButton(pane.indexOf(tab_a.holder),
+                            QTabBar.ButtonPosition.RightSide).click()     # its ×
+    assert asked == ["Csat_v2.fa"] and tab_a in win.genome_tabs()        # Cancel
+    saved = []
+    monkeypatch.setattr(gbw, "ask_close_tab", lambda *a_, **k: "save")
+    monkeypatch.setattr(win, "save_session_as",
+                        lambda path=None: saved.append(1) or Path("x.rvgb"))
+    assert win.close_tab(pane.indexOf(tab_a.holder), pane)               # saved, closed
+    assert saved and tab_a not in win.genome_tabs() and not tab_a.sides
+    # the blank tab closes without a question
+    monkeypatch.setattr(gbw, "ask_close_tab", lambda *a_, **k: pytest.fail("asked"))
+    win._new_tab_button(pane).click()
     qapp.processEvents()
-    assert win.move_to_other_side() and win.split          # [a, b] | [c]
-    rail = win.panel.sessions_panel
-    gt.write_session(_session(b), b, [])
-    side = next(x for x in rail.session_menu(_session(b)).actions()
-                if x.text() == "Open to split window")
-    assert not side.isEnabled()
-    from PySide6.QtWidgets import QTabBar
-
-    left = win._panes[0]
-    i = left.indexOf(win._tab(0, left).holder)                     # a, left keeps b
-    left.tabBar().tabButton(i, QTabBar.ButtonPosition.RightSide).click()   # its ×
-    assert not win.split and sorted(_names(win)) == ["Ccart_v1.fa", "Cpall_v1.fa"]
-    side = next(x for x in rail.session_menu(_session(b)).actions()
-                if x.text() == "Open to split window")
-    assert side.isEnabled()
+    assert win.blank
+    assert win.close_tab(pane.currentIndex(), pane) and not win.blank
+    # Close other tabs: one question for all of them, without Save session as…
+    got = []
+    monkeypatch.setattr(gbw, "ask_close_tab",
+                        lambda w, name, can_save=True: got.append((name, can_save)) or "close")
+    keep = win.genome_tabs()[0]
+    win._close_others(keep)
+    assert got == [("Cpall_v1.fa", False)] and win.genome_tabs() == [keep]
 
 
 def test_tabs_go_up_into_the_title_bar_with_more_than_one_genome(qapp, manager, genomes,
@@ -339,7 +358,9 @@ def test_tabs_go_up_into_the_title_bar_with_more_than_one_genome(qapp, manager, 
     assert not win.windowHandle().flags() & Qt.WindowType.ExpandedClientAreaHint
 
 
-def test_sessions_rail_opens_in_place_in_a_new_tab_or_to_the_side(qapp, manager, genomes):
+def test_sessions_rail_opens_in_place_in_a_new_tab_or_a_new_window(qapp, manager, genomes):
+    from editbrowser.widgets import genome_browser_window as gbw
+
     a, b, c = genomes
     manager.open_path(a)
     win = manager.windows[0]
@@ -352,13 +373,50 @@ def test_sessions_rail_opens_in_place_in_a_new_tab_or_to_the_side(qapp, manager,
     # a click (Open) takes the place of the genome in front
     win.panel.sessions_panel.loadRequested.emit(_session(c))
     assert _names(win) == ["Csat_v2.fa", "Cpall_v1.fa"] and win.reference == c
-    # Open to split window: the window splits, the genome opens on the right
-    win.panel.sessions_panel.openInRequested.emit(_session(b), "side")
-    assert win.split
-    assert _names(win, win._panes[0]) == ["Csat_v2.fa", "Cpall_v1.fa"]
-    assert _names(win, win._panes[1]) == ["Ccart_v1.fa"]
-    assert win.reference == b            # the menus act on the side just opened
-    assert _wait(qapp, lambda: all(t.loaded for t in win._visible_tabs()))
+    # Open in new window: a window of its own (sides show one genome only)
+    win.panel.sessions_panel.openInRequested.emit(_session(b), "window")
+    qapp.processEvents()
+    assert not win.split and _names(win) == ["Csat_v2.fa", "Cpall_v1.fa"]
+    new = [w for w in gbw.browser_windows() if w is not win]
+    assert len(new) == 1 and _names(new[0]) == ["Ccart_v1.fa"]
+    assert _wait(qapp, lambda: all(t.loaded for t in new[0]._visible_tabs()))
+    new[0].close()
+
+
+def test_a_session_asks_before_it_replaces_an_unsaved_view(qapp, manager, genomes,
+                                                           monkeypatch):
+    """qian 2026-12-16: opening a session in place of a view whose tracks are not
+    saved as a session asks first (Open without saving / Cancel / Save session as…)."""
+    from types import SimpleNamespace
+
+    from editbrowser.widgets import genome_browser_window as gbw
+
+    a, b, _c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
+    gt.write_session(_session(b), b, [])
+    tab = win._tab()
+    assert _wait(qapp, lambda: tab.loaded)
+    # no tracks: nothing to lose, no question
+    monkeypatch.setattr(gbw, "ask_replace_view", lambda *a_, **k: pytest.fail("asked"))
+    assert win._may_replace(tab)
+    shown = SimpleNamespace(blank=False, loaded=True, session=_session(a), sides=[],
+                            reference=a,
+                            panel=SimpleNamespace(canvas=SimpleNamespace(tracks=[1])))
+    asked = []
+    monkeypatch.setattr(gbw, "ask_replace_view",
+                        lambda w, name: asked.append(name) or "cancel")
+    assert not win._may_replace(shown) and asked == ["Csat_v2.fa"]
+    monkeypatch.setattr(gbw, "ask_replace_view", lambda w, name: "open")
+    assert win._may_replace(shown)
+    # a saved session (not the genome's working file) is never asked about
+    shown.session = a.with_name("mine.rvgb")
+    monkeypatch.setattr(gbw, "ask_replace_view", lambda *a_, **k: pytest.fail("asked"))
+    assert win._may_replace(shown)
+    # Cancel keeps the view
+    monkeypatch.setattr(win, "_may_replace", lambda t: False)
+    win.panel.sessions_panel.loadRequested.emit(_session(b))
+    assert _names(win) == ["Csat_v2.fa"]
 
 
 def test_the_session_menu_offers_the_three_places(qapp, manager, genomes):
@@ -369,45 +427,42 @@ def test_the_session_menu_offers_the_three_places(qapp, manager, genomes):
     rail = win.panel.sessions_panel
     menu = rail.session_menu(_session(b))
     assert [x.text() for x in menu.actions()] == [
-        "Open", "Open in new tab", "Open to split window"]
+        "Open", "Open in new tab", "Open in new window"]
     menu.actions()[1].trigger()
     assert _names(win) == ["Csat_v2.fa", "Ccart_v1.fa"]
 
 
-def test_split_moves_tabs_and_an_empty_side_goes(qapp, manager, genomes):
-    a, b, c = genomes
-    manager.open_path(a)
-    win = manager.windows[0]
-    assert not win.move_to_other_side()          # one tab: nothing to split off
-    win.genomeRequested.emit(b)
-    win.genomeRequested.emit(c)
-    assert win.move_to_other_side()              # Cpall to the right
-    assert win.split and _names(win, win._panes[1]) == ["Cpall_v1.fa"]
-    left_tab = win._tab(None, win._panes[0])
-    win._set_active(win._panes[0])
-    assert win.panel is left_tab.panel or win.reference == left_tab.reference
-    # the last tab of the right side moves back: the side goes
-    right = win._tab(None, win._panes[1])
-    win.move_to_other_side(right)
-    assert not win.split and len(win.genome_tabs()) == 3
-    # split again, then View > Split off: all back on one side
-    win.split_action.trigger()
-    assert win.split
-    win.split_action.trigger()
-    assert not win.split and len(win.genome_tabs()) == 3
-    # closing the only tab of a side removes the side
-    win.move_to_other_side(win.genome_tabs()[0])
-    assert win.split
-    win.close_tab(0, win._panes[1])
-    assert not win.split and len(win.genome_tabs()) == 2
-
-
-def test_linked_sides_follow_each_other(qapp, manager, genomes):
+def test_split_works_with_one_tab_and_sides_stay_in_their_tab(qapp, manager, genomes):
+    """qian 2026-12-16: split only shows the same genome again; its sides live in its
+    tab (other genomes are tabs or windows, never sides)."""
     a, b, _c = genomes
     manager.open_path(a)
     win = manager.windows[0]
+    win.show()
+    first = win._tab()
+    assert _wait(qapp, lambda: first.loaded)
+    assert not hasattr(win, "move_to_other_side")
+    win.split_action.trigger()
+    assert win.split and len(win._panes) == 1 and len(first.sides) == 1
+    assert win.genome_tabs() == [first]
+    assert not win._panes[0].tabBar().isVisible()      # one genome: still no tab row
+    win.genomeRequested.emit(b)                         # another genome: a tab
+    tab_b = win._main(win._tab())
+    assert tab_b is not first and not tab_b.sides and not win.split
+    win.activate(first)
+    assert win.split and first.sides[0].cell.isVisibleTo(win)
+    win.unsplit()
+    assert not win.split and not first.sides and len(win.genome_tabs()) == 2
+
+
+def test_linked_sides_follow_each_other(qapp, manager, genomes):
+    a, _b, _c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
     win.resize(2400, 900)                 # room for two views side by side
-    win.open_genome_in(b, "side")
+    win.show()
+    assert _wait(qapp, lambda: win._tab().loaded)
+    win.add_side()
     assert _wait(qapp, lambda: all(t.loaded and t.panel.canvas.model is not None
                                    for t in win._visible_tabs()))
     left, right = win._visible_tabs()
@@ -463,23 +518,24 @@ def test_a_busy_tab_is_not_unloaded(qapp, manager, genomes, monkeypatch):
     assert not win.unload(first) and not first.asleep
 
 
-def test_tabs_and_sides_come_back_next_time(qapp, manager, genomes):
+def test_tabs_come_back_next_time(qapp, manager, genomes):
     from editbrowser.app import WindowManager
 
     a, b, c = genomes
     manager.open_path(a)
     win = manager.windows[0]
     win.genomeRequested.emit(b)
-    win.open_genome_in(c, "side")
+    win.genomeRequested.emit(c)
+    win.activate(win._tab_of_session(_session(b)))
     win.close()
     qapp.processEvents()
     again = WindowManager()
     assert again.open_last()
     win2 = again.windows[0]
-    assert win2.split
-    assert _names(win2, win2._panes[0]) == ["Csat_v2.fa", "Ccart_v1.fa"]
-    assert _names(win2, win2._panes[1]) == ["Cpall_v1.fa"]
-    # only the tabs in front were loaded
+    assert len(win2._panes) == 1
+    assert _names(win2) == ["Csat_v2.fa", "Ccart_v1.fa", "Cpall_v1.fa"]
+    assert win2.reference == b                       # the tab in front
+    # only the tab in front was loaded
     hidden = [t for t in win2.genome_tabs() if t not in win2._visible_tabs()]
     assert hidden and all(t.asleep for t in hidden)
     win2.close()
@@ -584,13 +640,6 @@ def test_plus_opens_a_blank_tab_like_the_start_window(qapp, manager, genomes):
     qapp.processEvents()
     assert not win.blank and win.tab_widget.count() == 3
     assert _names(win)[-1] == c.name
-    # split window: the blank tab goes to the side whose + was pressed
-    assert win.move_to_other_side() and win.split
-    right = win._panes[1]
-    n = right.count()
-    win._new_tab_button(right).click()
-    qapp.processEvents()
-    assert right.count() == n + 1 and win.active_pane is right and win.blank
 
 
 def test_side_panel_tabs_switch_with_ctrl_digit_keys(qapp, manager, genomes):
@@ -811,20 +860,14 @@ def test_tab_dropped_on_another_window_joins_its_row(qapp, manager, genomes):
     assert len(win._tabs) == 1
 
 
-def test_tab_dropped_on_the_other_side_moves_there(qapp, manager, genomes):
+def test_tab_dropped_on_its_row_takes_that_place(qapp, manager, genomes):
     from PySide6.QtCore import QPoint
 
     win = _three_tabs(qapp, manager, genomes)
-    win.move_to_other_side(win._tab(2))
-    qapp.processEvents()
-    left, right = win._panes
-    t = win._tab(0, left)
-    win._finish_tab_drag(t, (win, right, 0), QPoint(0, 0))
-    assert right.indexOf(t.holder) == 0 and left.count() == 1
-    # on its own row: a new place
-    t2 = win._tab(1, right)
-    win._finish_tab_drag(t2, (win, right, 0), QPoint(0, 0))
-    assert right.indexOf(t2.holder) == 0
+    pane = win._panes[0]
+    t = win._tab(2)
+    win._finish_tab_drag(t, (win, pane, 0), QPoint(0, 0))
+    assert pane.indexOf(t.holder) == 0 and len(win._panes) == 1
 
 
 def _gone(w) -> bool:
@@ -933,3 +976,119 @@ def test_window_let_go_away_from_tab_rows_stays_where_it_is(qapp, manager, genom
     follow.finish(QPoint(1500, 900))
     qapp.processEvents()
     assert new.isVisible() and new._tab(0) is tab and len(win._tabs) == 2
+
+
+def _span(tab):
+    c = tab.panel.canvas
+    return c.model.ref_id, c.visible_span()
+
+
+def test_split_shows_the_genome_again_on_a_new_side(qapp, manager, genomes):
+    """qian 2026-12-16: with one tab, Split did nothing. Now it adds a side with the
+    genome in front again, at the same place; each side then has its own place, and
+    the second view never writes the session. × on a side closes it."""
+    a, _b, _c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
+    win.resize(2000, 900)
+    win.show()
+    first = win._tab()
+    assert _wait(qapp, lambda: first.loaded and first.panel.canvas.model is not None)
+    first.panel.canvas.show_range(1000, 3000)
+    qapp.processEvents()
+    win.split_action.trigger()
+    assert win.split and len(win._panes) == 1 and len(first.sides) == 1
+    second = first.sides[0]
+    assert second.mirror and second.session == first.session and second.owner is first
+    assert win._tab() is second                   # the menus act on the new side
+    assert _wait(qapp, lambda: second.loaded and second.panel.canvas.model is not None)
+    _wait(qapp, lambda: False, 300)
+    a0, b0 = first.panel.canvas.visible_span()
+    a1, b1 = second.panel.canvas.visible_span()
+    assert abs(a1 - a0) < 200 and abs(b1 - b0) < 200        # the same place to start
+    assert second.panel.session_readonly and not first.panel.session_readonly
+    second.panel.canvas.show_range(5000, 6000)               # its own place
+    qapp.processEvents()
+    assert first.panel.canvas.visible_span()[0] < 2000
+    before = _session(a).read_text()
+    second.panel._remember_tracks()
+    assert _session(a).read_text() == before               # never written by the view
+    assert win.index_of_session(first.session) == 0        # the genome's own tab
+    assert json.loads(json.dumps(win._layout()))["sides"] == [[str(first.session)]]
+    # headers: Side 1 (no ×), Side 2 (×), the side in use in the accent colour
+    assert first.header.isVisibleTo(win) and second.header.isVisibleTo(win)
+    assert first.header.label.text().startswith("Side 1")
+    assert not first.header.close_btn.isVisibleTo(win)
+    assert second.header.active and not first.header.active
+    win.focus_view(first)
+    assert first.header.active and win._tab() is first
+    # the split button after the dot plot button splits too
+    first.panel._split_btn.click()
+    assert len(first.sides) == 2
+    # × closes that side
+    second.header.close_btn.click()
+    assert first.sides and second not in first.sides
+    win.unsplit()
+    assert not win.split and win.genome_tabs() == [first]
+    assert not first.header.isVisibleTo(win)
+
+
+def test_up_to_six_sides_in_rows(qapp, manager, genomes):
+    """Up to six sides: three side by side, four as 2 x 2, five and six as two rows
+    of three. They belong to the genome's tab."""
+    a, b, _c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
+    win.resize(2100, 1000)
+    win.show()
+    first = win._tab()
+    assert _wait(qapp, lambda: first.loaded)
+    for n in range(2, 7):
+        assert win.add_side() is not None
+        assert len(first.sides) + 1 == n
+        _wait(qapp, lambda: False, 50)
+        rows = win.side_rows()
+        assert [len(r) for r in rows] == {2: [2], 3: [3], 4: [2, 2], 5: [3, 2],
+                                          6: [3, 3]}[n]
+        if n >= 4:
+            ys = [v.cell.mapTo(win, QPoint(0, 0)).y() for v in rows[0]]
+            assert len(set(ys)) == 1
+            assert min(v.cell.mapTo(win, QPoint(0, 0)).y() for v in rows[1]) > ys[0]
+    assert win.add_side() is None and len(first.sides) == 5        # six at most
+    win._fill_view_menu()
+    assert not win.split_action.isEnabled() and win.unsplit_action.isEnabled()
+    menu = win.tab_menu_for(win._panes[0], 0)
+    texts = [x.text() for x in menu.actions()]
+    assert "Split" in texts and "Unsplit" in texts
+    assert not any(t.startswith("Move to side") or t == "Move to a new side" for t in texts)
+    # another genome opens as a tab of its own, with one view
+    win.genomeRequested.emit(b)
+    tab_b = win._main(win._tab())
+    assert tab_b is not first and not tab_b.sides and win.side_rows() == [[tab_b]]
+    win.activate(first)
+    # × on a side closes that side only
+    win.close_side(first.sides[-1])
+    assert [len(r) for r in win.side_rows()] == [3, 2]
+    win.close_side(first.sides[-1])
+    assert [len(r) for r in win.side_rows()] == [2, 2]
+    win.unsplit()
+    assert len(win._panes) == 1 and not first.sides and len(win.genome_tabs()) == 2
+
+
+def test_closing_a_genome_tab_closes_its_sides(qapp, manager, genomes):
+    a, b, _c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
+    win.show()
+    win.genomeRequested.emit(b)
+    first = win._tab_of_session(_session(a))
+    win.activate(first)
+    assert _wait(qapp, lambda: first.loaded)
+    second = win.add_side(first)
+    assert _wait(qapp, lambda: second.loaded)
+    win.close_tab(win._panes[0].indexOf(first.holder), win._panes[0])
+    assert not first.sides and second.panel is None
+    assert win._tab_of_session(_session(a)) is None and _names(win) == ["Ccart_v1.fa"]
+    assert not win.split
+
+

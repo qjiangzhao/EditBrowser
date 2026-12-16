@@ -270,7 +270,9 @@ def run_app(file: Path | None = None) -> int:
     app = QApplication(argv)
     install_macos_stderr_fd_filter()
     app.setApplicationName(APP_NAME)
-    app.setApplicationDisplayName(APP_NAME)
+    if sys.platform == "darwin":
+        # elsewhere Qt adds " - EditBrowser" to every window title (qian 2026-12-16)
+        app.setApplicationDisplayName(APP_NAME)
     set_app_icon(app)
     app.setOrganizationName("TEtrimmer")
     app.setOrganizationDomain("github.com/qjiangzhao/TEtrimmer")

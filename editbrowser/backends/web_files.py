@@ -69,7 +69,7 @@ _INDEXES = {
     "vcf": ((".tbi", ".csi"), False),
     "tabix": ((".tbi", ".csi"), False),      # bgzipped GFF / GTF / BED
 }
-_URL_RE = re.compile(r"^(https?|ftp):/+", re.I)
+_URL_RE = re.compile(r"^(https?|ftp):[/\\]+", re.I)   # \: a Path on Windows
 
 
 class WebError(OSError):
@@ -193,7 +193,7 @@ def as_url(text) -> str:
     m = _URL_RE.match(t)
     if not m:
         return t
-    return f"{m.group(1).lower()}://{t[m.end():]}"
+    return f"{m.group(1).lower()}://{t[m.end():].replace(chr(92), '/')}"
 
 
 def url_name(url: str) -> str:

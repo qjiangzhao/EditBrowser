@@ -1945,8 +1945,9 @@ class NavigatorRail(QWidget):
 
     foldedChanged = Signal(bool)
 
-    def set_folded(self, on: bool) -> None:
-        """Only the tabs (the pages folded away), or the page in front again."""
+    def set_folded(self, on: bool, remember: bool = True) -> None:
+        """Only the tabs (the pages folded away), or the page in front again
+        (``remember``: kept for the next start)."""
         on = bool(on)
         if on == self.folded:
             return
@@ -1958,12 +1959,13 @@ class NavigatorRail(QWidget):
         self.side_tabs.update()
         self.setMaximumWidth(self.side_tabs.width() if on else 16777215)
         self.setMinimumWidth(self.side_tabs.width() if on else 0)
-        try:
-            from PySide6.QtCore import QSettings
+        if remember:
+            try:
+                from PySide6.QtCore import QSettings
 
-            QSettings().setValue(RAIL_FOLDED_KEY, on)
-        except Exception:  # noqa: BLE001 - only a remembered state
-            pass
+                QSettings().setValue(RAIL_FOLDED_KEY, on)
+            except Exception:  # noqa: BLE001 - only a remembered state
+                pass
         self.foldedChanged.emit(on)
 
     def _on_page_tab(self, i: int) -> None:

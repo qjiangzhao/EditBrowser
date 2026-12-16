@@ -449,6 +449,31 @@ def test_track_follows_the_edits(tmp_path):
     assert t.search("g2")[0][0][1].info.get("_gid") == "g2"      # the gene first
 
 
+def test_two_views_of_one_working_copy_share_its_edits(tmp_path):
+    """A second view of the same file (a split side) edits the same document: an
+    edit or an undo made through one shows in the other once it catches up, and the
+    journal is written once. A file changed outside is read again."""
+    p = tmp_path / "ann.gb_curated.gff3"
+    p.write_text(GFF)
+    a = gm.GeneEditTrack(p)
+    b = gm.GeneEditTrack(p)
+    assert a.doc is b.doc and not b.behind()
+    a.doc.delete_transcript("t1")
+    a.sync()
+    assert b.behind()
+    assert any(it.info.get("_tid") == "t1" for it, _r in b.fetch("chr1", 0, 60))
+    assert b.catch_up() and not b.behind()
+    assert not any(it.info.get("_tid") == "t1" for it, _r in b.fetch("chr1", 0, 60))
+    b.doc.undo()                      # undone from the other view
+    b.sync()
+    assert a.catch_up()
+    assert any(it.info.get("_tid") == "t1" for it, _r in a.fetch("chr1", 0, 60))
+    a.doc.save()
+    assert gm.GeneEditTrack(p).doc is a.doc        # saved: still the same file
+    p.write_text(GFF + "chr2\t.\tgene\t1\t30\t.\t+\t.\tID=gx\n")
+    assert gm.GeneEditTrack(p).doc is not a.doc    # changed outside: read again
+
+
 def test_has_gene_models(tmp_path):
     a = tmp_path / "a.gff3"
     a.write_text(GFF)

@@ -907,7 +907,7 @@ def test_genome_browser_window_has_no_title_or_tabs_and_fills_the_width(qapp, ge
     win.resize(500, 400)
     win.open_session()
     _wait_tracks(qapp, win.panel, 1)
-    assert win.windowTitle() == "EditBrowser — g.fa"
+    assert win.windowTitle() == "g.fa"
     assert not win.panel._title.isVisible()
     assert not win.panel._tabs.tabBar().isVisible()
     c = win.panel.canvas
@@ -2075,7 +2075,7 @@ def test_sessions_list_current_on_top_filter_rename_remove(qapp, genome, tmp_pat
     sp.filter.clear()
     menu = sp.session_menu(paths[2], more=True)
     assert [a.text() for a in menu.actions() if a.text()] == [
-        "Open", "Open in new tab", "Open to split window", menu.actions()[4].text(),
+        "Open", "Open in new tab", "Open in new window", menu.actions()[4].text(),
         "Copy file path", "Rename…", "Remove from list"]
     next(a for a in menu.actions() if a.text() == "Copy file path").trigger()
     from PySide6.QtWidgets import QApplication
@@ -2508,7 +2508,7 @@ def test_bigwig_and_bedgraph_tracks_draw_bars_with_a_range(qapp, genome, tmp_pat
     assert t.kind == gt.KIND_SIGNAL
     c.show_range(0, 1000)
     c.viewport().grab()
-    assert c._signal_range[id(t)] == (-1.0, 3.0)   # autoscaled to nice numbers, with zero
+    assert c._signal_range[id(t)] == (-1.0, 2.5)   # autoscaled to nice numbers, with zero
     # the name cell says how the bars are scaled (qian 2026-12-14)
     assert c._label_note(t) == "bedGraph; autoscale, linear"
     t.settings["coverage_scale"] = "log"
@@ -5501,3 +5501,44 @@ def test_wheel_on_linux_and_windows_scrolls_and_ctrl_zooms(qapp, genome, tmp_pat
         if sl.objectName() == "annotationZoomSlider":
             assert sl.focusPolicy() != Qt.FocusPolicy.StrongFocus
     panel.close()
+
+
+def test_position_line_goes_when_the_pointer_leaves_without_a_leave(qapp, genome, monkeypatch):
+    """The blue position line and its ruler tag go once the pointer is out of the
+    view: on a Leave sent to the viewport only (the GPU view's own window does
+    that), and even when no Leave comes at all (qian 2026-12-16: line stuck after
+    moving up over the toolbar)."""
+    import time
+
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+
+    _session, panel = _browser(qapp, genome)
+    c = panel.canvas
+    panel.resize(1000, 500)
+    panel.show()
+    qapp.processEvents()
+    c.show_range(0, 400)
+    qapp.processEvents()
+    x = float(c.label_w + 150)
+    inside = [True]
+    monkeypatch.setattr(c, "_pointer_in_view", lambda: inside[0])
+
+    def wait(s):
+        end = time.monotonic() + s
+        while time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.01)
+
+    c.set_ruler_hover(x)
+    wait(0.4)
+    assert c._ruler_hover == x               # pointer still over the view: it stays
+    inside[0] = False
+    wait(0.4)
+    assert c._ruler_hover is None            # no Leave came: it goes anyway
+    assert not c._hover_watch.isActive()
+    inside[0] = True
+    c.set_ruler_hover(x)
+    inside[0] = False
+    QApplication.sendEvent(c.viewport(), QEvent(QEvent.Type.Leave))
+    assert c._ruler_hover is None            # a Leave on the viewport alone

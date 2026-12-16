@@ -64,5 +64,6 @@ jobs:
 
       - name: Tests
         # --timeout: a test that hangs (a window waiting for a click) fails after 3 minutes
-        # and is named in the log, instead of the whole run stopping at the time limit
-        run: python -m pytest tests -q -n auto --dist loadfile --durations=15 --timeout=180 -rf
+        # and is named in the log, instead of the whole run stopping at the time limit;
+        # thread: also stops a test stuck inside Qt, where the signal method never fires
+        run: python -m pytest tests -q -n auto --dist loadfile --durations=15 --timeout=180 --timeout-method=thread -rf

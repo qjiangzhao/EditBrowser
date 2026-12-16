@@ -1,9 +1,14 @@
 """The browser window: reference FASTAs with annotation and alignment tracks.
 
 Several genomes can be open in one window, one tab each (``Csat_v2 | Ccart_v1``);
-every tab is one genome with its own session file. The tabs can be
-split into two sides, left and right, to look at two genomes (or two sessions) at once;
-the two sides can follow each other's place (View > Link navigation).
+every tab is one genome with its own session file. A genome tab can be split into up
+to six sides (View > Split, ⌘\, or the split button after the dot plot button): each
+side shows the same genome again with its own place and zoom, to compare places of
+one genome; the sides belong to the tab (they come and go with it; × closes one,
+View > Unsplit all of them). Different genomes are compared in tabs or windows, not
+sides (qian 2026-12-16); the synteny ribbons show two genome tabs one above the
+other while they are on. The sides can follow each other's place (View > Link
+navigation). The views of one genome share its working copy (gene edits, undo).
 
 Tabs that are not in view for a while are unloaded to free memory: their session file
 keeps the tracks, the place and the bookmarks, and the tab loads again when it is
@@ -24,6 +29,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QLabel,
+    QHBoxLayout,
     QMainWindow,
     QMenu,
     QMessageBox,
@@ -49,7 +55,10 @@ _UNLOAD_CHECK_MS = 60 * 1000
 
 # open a genome / session: in place of the tab in front, in a new tab, or on the
 # other side of the split
-WHERE_REPLACE, WHERE_TAB, WHERE_SIDE = "replace", "tab", "side"
+# ("side" was the other side of a split window; it opens a tab now); ``window``: a
+# window of its own (Sessions > Open in new window)
+WHERE_REPLACE, WHERE_TAB, WHERE_SIDE, WHERE_WINDOW = "replace", "tab", "side", "window"
+MAX_SIDES = 6                               # qian 2026-12-16: "maximum it can be 6"
 
 
 def _settings() -> QSettings:
@@ -368,7 +377,8 @@ def saved_layout() -> dict:
         data = {}
     sides = []
     current = []
-    for k, side in enumerate(data.get("sides", [])[:2] if isinstance(data, dict) else []):
+    for k, side in enumerate(data.get("sides", [])[:MAX_SIDES] if isinstance(data, dict)
+                             else []):
         kept = [Path(p) for p in side if p and Path(p).is_file()
                 and session_reference(Path(p)) is not None]
         if kept:
@@ -401,7 +411,8 @@ class _GenomeTab:
     dropped again when the tab is unloaded."""
 
     __slots__ = ("holder", "panel", "placeholder", "session", "reference", "loaded",
-                 "hidden_since", "blank", "conns")
+                 "hidden_since", "blank", "conns", "mirror", "start_at", "cell", "box",
+                 "header", "sides", "owner", "grid", "front")
 
     def __init__(self, holder: QWidget, session: Path, reference: Path,
                  blank: bool = False) -> None:
@@ -414,10 +425,161 @@ class _GenomeTab:
         self.loaded = False
         self.hidden_since: float | None = time.monotonic()
         self.conns: list = []     # the view's links to the window it is in
+        # a second view of a genome open in another tab (a split side): it reads the
+        # session but never writes it; ``start_at``: the tab whose place it shows first
+        self.mirror = False
+        self.start_at: _GenomeTab | None = None
+        # the view's own place: ``cell`` holds a header (shown while the genome is
+        # split) over ``box``, which holds the view. A genome tab's sides are more
+        # views of the same genome (``sides``, each with ``owner`` = this tab) in a
+        # grid in the tab's page (``grid``); ``front``: the side the menus act on
+        # (qian 2026-12-16: sides inside the genome tab, up to 6)
+        self.cell = QWidget(holder)
+        lay = QVBoxLayout(self.cell)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.header = _SideHeader(self)
+        self.header.hide()
+        lay.addWidget(self.header)
+        self.box = QWidget(self.cell)
+        inner = QVBoxLayout(self.box)
+        inner.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.box, 1)
+        holder.layout().addWidget(self.cell)
+        self.sides: list[_GenomeTab] = []
+        self.owner: _GenomeTab | None = None
+        self.grid: QSplitter | None = None
+        self.front: _GenomeTab | None = None
 
     @property
     def asleep(self) -> bool:
         return self.panel is None
+
+
+class _SideHeader(QWidget):
+    """The thin line over each side of a split genome: its number and genome, the
+    side the menus act on in the accent colour, and × on the sides added (the first
+    side is the tab itself). A click makes it the side in use."""
+
+    def __init__(self, view: _GenomeTab) -> None:
+        super().__init__(view.cell)
+        self.setObjectName("SideHeader")
+        self.view = view
+        self.active = False
+        self.setFixedHeight(20)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 0, 2, 0)
+        row.setSpacing(4)
+        self.label = QLabel(self)
+        row.addWidget(self.label, 1)
+        self.close_btn = QToolButton(self)
+        self.close_btn.setObjectName("SideClose")
+        self.close_btn.setText("×")
+        self.close_btn.setAutoRaise(True)
+        self.close_btn.setFixedSize(18, 18)
+        self.close_btn.setToolTip("Close this side")
+        self.close_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.close_btn.clicked.connect(self._close)
+        row.addWidget(self.close_btn)
+
+    def set_text(self, k: int, name: str, active: bool, closable: bool) -> None:
+        self.label.setText(f"Side {k} · {name}")
+        self.label.setToolTip("The side the menus act on" if active else
+                              "Click to make this the side the menus act on")
+        self.close_btn.setVisible(closable)
+        self.active = active
+        pal = self.palette()
+        col = self._accent() if active else pal.color(pal.ColorRole.PlaceholderText)
+        f = self.label.font()
+        f.setBold(active)
+        self.label.setFont(f)
+        self.label.setStyleSheet(f"color: {col.name()}; font-size: 11px;")
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        try:
+            from PySide6.QtGui import QPainter
+
+            pal = self.palette()
+            p = QPainter(self)
+            p.fillRect(self.rect(), pal.color(pal.ColorRole.Window))
+            line = self._accent() if self.active else pal.color(pal.ColorRole.Mid)
+            p.fillRect(0, self.height() - (2 if self.active else 1), self.width(),
+                       2 if self.active else 1, line)
+            p.end()
+        except Exception:  # noqa: BLE001, S110 - a Qt handler must not raise
+            pass
+
+    def _accent(self) -> QColor:
+        """The app's accent (the colour of the side panel tab in front)."""
+        try:
+            from editbrowser.ui.theme_mode import load_accent_color
+
+            c = QColor(load_accent_color())
+            if c.isValid():
+                return c
+        except Exception:  # noqa: BLE001, S110 - the palette's then
+            pass
+        return self.palette().color(self.palette().ColorRole.Highlight)
+
+    def _win(self):
+        w = self.window()
+        return w if hasattr(w, "focus_view") else None
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        win = self._win()
+        if win is not None:
+            win.focus_view(self.view)
+        super().mousePressEvent(event)
+
+    def _close(self) -> None:
+        win = self._win()
+        if win is not None:
+            win.close_side(self.view)
+
+
+def _ask_three(win, title: str, text: str, first: tuple[str, str] | None,
+               save: bool = True) -> str:
+    """A question in the app's dialog look: ``first`` (text, answer) on the left,
+    Cancel, then Save session as… (the default). Returns the answer, "save" or
+    "cancel"."""
+    from editbrowser.widgets.dialogs import Dialog
+
+    d = Dialog(win, title)
+    d.text(text)
+    got = {"v": "cancel"}
+
+    def pick(v: str) -> None:
+        got["v"] = v
+        d.accept()
+
+    if first is not None:
+        d.button(first[0], lambda: pick(first[1]), left=True, default=not save)
+    d.button("Cancel", d.reject)
+    if save:
+        d.button("Save session as…", lambda: pick("save"), default=True)
+    d.exec()
+    return got["v"]
+
+
+def ask_close_tab(win, name: str, can_save: bool = True) -> str:
+    """Before a genome tab closes (qian 2026-12-16): "close", "save" or "cancel"."""
+    if can_save:
+        text = (f"Close {name}? To open this view again later (its tracks, place and "
+                "bookmarks), save it as a session first.")
+    else:
+        text = f"Close {name}?"
+    return _ask_three(win, "Close genome?" if can_save else "Close tabs?", text,
+                      ("Close", "close"), save=can_save)
+
+
+def ask_replace_view(win, name: str) -> str:
+    """Before a session opens in place of a view that is not saved: "open", "save" or
+    "cancel" (qian 2026-12-16)."""
+    return _ask_three(
+        win, "Save this view first?",
+        f"The tracks and place of {name} are not saved as a session. Opening the other "
+        "session here replaces them.", ("Open without saving", "open"))
 
 
 # a genome tab on its way to another side or window (Chrome-like): the drop records
@@ -443,6 +605,32 @@ def browser_windows(exclude=None) -> list:
             continue
     _WINDOWS[:] = keep
     return [w for w in keep if w is not exclude and w.isVisible()]
+
+
+def _all_windows() -> list:
+    """Every browser window not closing (shown or not)."""
+    browser_windows()                       # drops the closed ones
+    return [w for w in _WINDOWS if not w._closing]
+
+
+def _original_open(session: Path) -> bool:
+    """The genome's own tab (not a second view of it) is open in some window."""
+    return any(w._tab_of_session(session) is not None for w in _all_windows())
+
+
+def _promote_a_mirror(session: Path) -> None:
+    """A genome's own tab closed: a second view of it left open takes its place (it
+    saves the session from now on)."""
+    if _original_open(session):
+        return
+    for w in _all_windows():
+        for t in w.genome_tabs():
+            if t.mirror and t.session == Path(session):
+                t.mirror = False
+                if t.panel is not None:
+                    t.panel.session_readonly = False
+                w._label_tab(t)
+                return
 
 
 def _activate_a_window() -> None:
@@ -1357,6 +1545,8 @@ class GenomeBrowserWindow(QMainWindow):
     # ------------------------------------------------------------------- sides
 
     def _add_pane(self) -> QTabWidget:
+        if self.synteny is not None:
+            self.remove_synteny()        # ribbons join two sides only
         pane = _GenomeTabsPane(self._update_tab_bars, self.splitter)
         pane.setObjectName("GenomeTabs")
         pane.setDocumentMode(True)
@@ -1376,6 +1566,7 @@ class GenomeBrowserWindow(QMainWindow):
         pane.installEventFilter(self)     # and the strip under the window buttons
         self.splitter.addWidget(pane)
         self._panes.append(pane)
+        self._arrange()
         self._even_sides()
         QTimer.singleShot(0, self, self._even_sides)     # once the new side is laid out
         self._style_panes()
@@ -1384,15 +1575,16 @@ class GenomeBrowserWindow(QMainWindow):
 
     def _update_tab_bars(self) -> None:
         """One genome open: no tab bar (nothing to switch to or tell apart); two
-        genomes, or two sides, bring it back with its + button."""
+        genomes bring it back with its + button. One tab row: the genome shown below
+        the synteny ribbons has none."""
         panes = getattr(self, "_panes", [])
-        show = len(panes) > 1 or sum(p.count() for p in panes) > 1 \
-            or bool(browser_windows(exclude=self))
-        for p in panes:
-            p.tabBar().setVisible(show)
+        show = bool(panes) and panes[0].count() > 1 or bool(browser_windows(exclude=self))
+        for k, p in enumerate(panes):
+            on = show and k == 0
+            p.tabBar().setVisible(on)
             plus = self._new_tab_button(p)
             if plus is not None:
-                plus.setVisible(show)
+                plus.setVisible(on)
         if panes:
             self._apply_title_tabs(show)
 
@@ -1446,8 +1638,9 @@ class GenomeBrowserWindow(QMainWindow):
     def _is_drag_area(self, obj, pos) -> bool:
         if self.splitter.orientation() == Qt.Orientation.Vertical and self.split:
             pane = obj if obj in self._panes else self._pane_of(obj)
-            if pane is not None and pane is not self._panes[0]:
-                return False       # the side below: its tab row is not the title bar
+            top = [self._panes[0]] if self.synteny is not None else self.side_rows()[0]
+            if pane is not None and pane not in top:
+                return False       # a side below: its tab row is not the title bar
         if obj in self._panes:
             # the free strip left of the first tab, under the window buttons
             bar = obj.tabBar()
@@ -1515,14 +1708,32 @@ class GenomeBrowserWindow(QMainWindow):
         """The + after the side's last tab."""
         return getattr(pane.tabBar(), "plus", None)
 
+    def side_rows(self) -> list[list[_GenomeTab]]:
+        """The sides of the genome in front in rows: up to three side by side, four as
+        2 x 2, five and six in two rows of three (tracks need width more than height:
+        a side is never narrower than a third of the window)."""
+        main = self._main(self._tab())
+        views = [main, *main.sides] if main is not None else []
+        n = len(views)
+        if n <= 3:
+            return [views]
+        top = (n + 1) // 2
+        return [views[:top], views[top:]]
+
+    def _arrange(self) -> None:
+        """The window's own sides: one, or two one above the other with the synteny
+        ribbons (a genome's sides are in its tab, see _arrange_tab)."""
+        self._place_title_lead()
+
     def _even_sides(self) -> None:
         from editbrowser.widgets.synteny_view import even_sides
 
         if even_sides(self):          # synteny: one above the other, ribbons between
             return
+        sp = self.splitter
         n = len(self._panes)
-        width = max(self.splitter.width(), 2 * n)
-        self.splitter.setSizes([width // n] * n)
+        width = max(sp.width(), 2 * n)
+        sp.setSizes([width // n] * n)
 
     def _remove_pane(self, pane: QTabWidget) -> None:
         """An empty side goes; the other one fills the window."""
@@ -1534,13 +1745,19 @@ class GenomeBrowserWindow(QMainWindow):
         pane.setParent(None)
         pane.deleteLater()
         self._active = 0
+        self._arrange()
+        self._even_sides()
         self._style_panes()
         self._update_tab_bars()
         self._after_switch()
 
     @property
     def split(self) -> bool:
-        return len(self._panes) > 1
+        """The genome in front shows more than one side (or synteny shows two)."""
+        if len(self._panes) > 1:
+            return True
+        main = self._main(self._tab())
+        return main is not None and bool(main.sides)
 
     def _pane_of(self, widget: QWidget | None) -> QTabWidget | None:
         while widget is not None:
@@ -1553,6 +1770,54 @@ class GenomeBrowserWindow(QMainWindow):
         pane = self._pane_of(new)
         if pane is not None:
             self._set_active(pane)
+        view = self._view_at(new) if new is not None else None
+        if view is not None:
+            self.focus_view(view, focus=False)
+
+    def focus_view(self, view: _GenomeTab, focus: bool = True) -> None:
+        """Make ``view`` (a side of the genome in front) the one the menus act on."""
+        main = self._main(view)
+        if main is None:
+            return
+        was = main.front if main.front is not None else main
+        main.front = view
+        if was is not view:
+            self._style_sides(main)
+            self._after_switch()
+        if focus and view.panel is not None:
+            try:
+                view.panel.canvas.setFocus()
+            except RuntimeError:
+                pass
+
+    @staticmethod
+    def _main(tab: _GenomeTab | None) -> _GenomeTab | None:
+        """The genome tab a view belongs to (itself, or the tab of a side)."""
+        return tab.owner if tab is not None and tab.owner is not None else tab
+
+    def _all_views(self) -> list[_GenomeTab]:
+        """Every view of this window: the genome tabs and their sides."""
+        out = []
+        for t in list(self._tabs.values()):
+            out.append(t)
+            out.extend(t.sides)
+        return out
+
+    def _view_of(self, holder: QWidget) -> _GenomeTab | None:
+        t = self._tabs.get(id(holder))
+        if t is not None:
+            return t
+        return next((v for v in self._all_views() if v.holder is holder), None)
+
+    def _view_at(self, widget: QWidget | None) -> _GenomeTab | None:
+        """The view (tab or side) a widget is in."""
+        cells = {id(v.cell): v for v in self._all_views()}
+        while widget is not None:
+            v = cells.get(id(widget))
+            if v is not None:
+                return v
+            widget = widget.parentWidget()
+        return None
 
     def _set_active(self, pane: QTabWidget) -> None:
         if pane not in self._panes:
@@ -1587,9 +1852,14 @@ class GenomeBrowserWindow(QMainWindow):
     # -------------------------------------------------------------------- tabs
 
     def _tab(self, index: int | None = None, pane: QTabWidget | None = None) -> _GenomeTab | None:
+        """Tab ``index`` of ``pane``; with no index, the view the menus act on: the
+        side in use of the tab in front."""
         pane = pane or self.active_pane
         w = pane.currentWidget() if index is None else pane.widget(index)
-        return self._tabs.get(id(w)) if w is not None else None
+        t = self._tabs.get(id(w)) if w is not None else None
+        if t is not None and index is None and t.front is not None and t.front in t.sides:
+            return t.front
+        return t
 
     def _tab_place(self, tab: _GenomeTab) -> tuple[QTabWidget, int] | tuple[None, int]:
         for pane in self._panes:
@@ -1609,7 +1879,15 @@ class GenomeBrowserWindow(QMainWindow):
         return out
 
     def _visible_tabs(self) -> list[_GenomeTab]:
-        return [t for t in (self._tab(None, p) for p in self._panes) if t is not None]
+        """The views on screen: the tab in front of each window side, and its sides."""
+        out = []
+        for p in self._panes:
+            w = p.currentWidget()
+            t = self._tabs.get(id(w)) if w is not None else None
+            if t is not None:
+                out.append(t)
+                out.extend(t.sides)
+        return out
 
     @property
     def tab_widget(self) -> QTabWidget:
@@ -1640,22 +1918,26 @@ class GenomeBrowserWindow(QMainWindow):
         """Index among :meth:`genome_tabs` of the tab with ``session``, or -1."""
         session = Path(session)
         for i, t in enumerate(self.genome_tabs()):
-            if t.session == session:
+            if t.session == session and not t.mirror:
                 return i
         return -1
 
     def _tab_of_session(self, session: Path) -> _GenomeTab | None:
+        """The tab of ``session`` (its own tab, not a second view of it)."""
         session = Path(session)
         for t in self.genome_tabs():
-            if t.session == session:
+            if t.session == session and not t.mirror:
                 return t
         return None
 
     def activate(self, tab: _GenomeTab) -> None:
-        pane, i = self._tab_place(tab)
+        main = self._main(tab)
+        pane, i = self._tab_place(main)
         if pane is not None:
             pane.setCurrentIndex(i)
             self._set_active(pane)
+            if tab is not main:
+                self.focus_view(tab, focus=False)
 
     def add_genome(self, session: Path, reference: Path, *, activate: bool = True,
                    pane: QTabWidget | None = None, index: int = -1) -> _GenomeTab:
@@ -1752,6 +2034,11 @@ class GenomeBrowserWindow(QMainWindow):
                 return
 
     def _label_tab(self, tab: _GenomeTab) -> None:
+        if tab.owner is not None:
+            self._style_sides(tab.owner)
+            return
+        if tab.sides:
+            self._style_sides(tab)
         pane, i = self._tab_place(tab)
         if pane is None:
             return
@@ -1761,6 +2048,9 @@ class GenomeBrowserWindow(QMainWindow):
             return
         pane.setTabText(i, _shown_name(tab.reference))
         tip = str(tab.reference)
+        if tab.mirror:
+            tip += "\nA second view of this genome: its own place and zoom, the same " \
+                   "gene edits (tracks and place are not saved to the session)"
         if tab.session.name != tab.reference.name + "_browser.rvgb":
             tip += f"\nsession: {tab.session.name}"
         if tab.asleep and tab.hidden_since is not None:
@@ -1771,10 +2061,10 @@ class GenomeBrowserWindow(QMainWindow):
 
     def _show_placeholder(self, tab: _GenomeTab) -> None:
         if tab.placeholder is None:
-            tab.placeholder = QLabel(f"{tab.reference.name}\n\nLoading…", tab.holder)
+            tab.placeholder = QLabel(f"{tab.reference.name}\n\nLoading…", tab.box)
             tab.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
             tab.placeholder.setEnabled(False)
-            tab.holder.layout().addWidget(tab.placeholder)
+            tab.box.layout().addWidget(tab.placeholder)
         tab.placeholder.show()
 
     def _wire_panel(self, tab: _GenomeTab) -> None:
@@ -1803,16 +2093,15 @@ class GenomeBrowserWindow(QMainWindow):
         tab.conns = []
 
     def _make_panel(self, tab: _GenomeTab) -> ContigViewPanel:
-        panel = ContigViewPanel(None, tab.holder)
+        panel = ContigViewPanel(None, tab.box)
         tab.panel = panel
         self._wire_panel(tab)
         panel._set_browser_tabs(True)
         if tab.blank:
             self._blank_hint(panel)
-        holder = tab.holder
         if tab.placeholder is not None:
             tab.placeholder.hide()
-        holder.layout().addWidget(panel)
+        tab.box.layout().addWidget(panel)
         panel.show()                       # the holder may be on screen already
         tab.panel = panel
         tab.loaded = False
@@ -1848,17 +2137,57 @@ class GenomeBrowserWindow(QMainWindow):
         if tab.loaded or tab.blank:
             return
         tab.loaded = True
+        tab.panel.session_readonly = tab.mirror
         tab.panel.load(tab.session)
-        remember_session(tab.session)
+        if not tab.mirror:
+            remember_session(tab.session)
+        if tab.start_at is not None:
+            src, tab.start_at = tab.start_at, None
+            self._go_to(tab, src)
+            # again once both sides have their width (the split narrowed the first)
+            QTimer.singleShot(0, self, lambda t=tab, s_=src: self._go_to(t, s_))
+            QTimer.singleShot(60, self, lambda t=tab, s_=src: self._go_to(t, s_))
+            # a new side starts with its side panel folded to its tabs: the room
+            # goes to the tracks (one click on a tab opens it); not remembered
+            self._fold_rail(tab)
+            QTimer.singleShot(0, self, lambda t=tab: self._fold_rail(t))
+
+    @staticmethod
+    def _fold_rail(tab: _GenomeTab) -> None:
+        rail = getattr(tab.panel, "_rail", None) if tab.panel is not None else None
+        try:
+            if rail is not None and not rail.folded:
+                rail.set_folded(True, remember=False)
+        except Exception:  # noqa: BLE001, S110 - a Qt handler must not raise
+            pass
+
+    @staticmethod
+    def _go_to(tab: _GenomeTab, src: _GenomeTab) -> None:
+        """Show in a tab's view the place ``src`` shows (as it is now: the split made
+        it narrower)."""
+        panel = tab.panel
+        try:
+            m = src.panel.canvas.model if src.panel is not None else None
+            span = src.panel.canvas.visible_span() if m is not None else None
+            if panel is None or panel.canvas.model is None or span is None:
+                return
+            ref_id, a, b = m.ref_id, int(span[0]), int(span[1])
+            if panel.canvas.model.ref_id != ref_id and not panel._nav_select_chrom(ref_id):
+                return
+            m = panel.canvas.model
+            if m is not None and min(b, m.length) > a:
+                panel.canvas.show_range(a, min(b, m.length))
+        except Exception:  # noqa: BLE001, S110 - the session's own place stays
+            pass
 
     def _holders(self) -> list[QWidget]:
-        return [t.holder for t in self._tabs.values()]
+        return [t.holder for t in self._all_views()]
 
     def _on_tab_changed(self, pane: QTabWidget) -> None:
         if self._closing:
             return
         now = time.monotonic()
-        shown = self._tab(None, pane)
+        shown = self._main(self._tab(None, pane))
         for t in self.genome_tabs(pane):
             if t is shown:
                 t.hidden_since = None
@@ -1866,11 +2195,14 @@ class GenomeBrowserWindow(QMainWindow):
                 t.hidden_since = now
         if shown is None:
             return
-        if self.isVisible() and not shown.loaded:
-            # after the tab has its size, so the first fit uses the real width
-            QTimer.singleShot(0, self, lambda t=shown: self._ensure_loaded(t))
-        elif shown.loaded:
-            remember_session(shown.session)
+        for v in (shown, *shown.sides):        # the tab and its sides
+            if self.isVisible() and not v.loaded:
+                # after the tab has its size, so the first fit uses the real width
+                QTimer.singleShot(0, self, lambda t=v: self._ensure_loaded(t))
+            elif v.loaded:
+                if not v.mirror:
+                    remember_session(v.session)
+                self._catch_up(v)
         if pane is self.active_pane:
             self._after_switch()
 
@@ -1879,37 +2211,62 @@ class GenomeBrowserWindow(QMainWindow):
         if tab is not None and tab.blank:
             self.setWindowTitle("EditBrowser")
         elif tab is not None:
-            self.setWindowTitle(f"EditBrowser — {tab.reference.name}")
+            self.setWindowTitle(tab.reference.name)   # no app name (qian 2026-12-16)
 
-    def close_tab(self, index: int, pane: QTabWidget | None = None) -> None:
-        """Close one genome; an emptied side goes, and the last tab closes the window."""
+    def close_tab(self, index: int, pane: QTabWidget | None = None,
+                  ask: bool = True) -> bool:
+        """Close one genome (and its sides), asking first: Close, Save session as… or
+        Cancel (qian 2026-12-16; not for the blank tab). The last tab closes the
+        window."""
         pane = pane or self.active_pane
         tab = self._tab(index, pane)
         if tab is None:
-            return
+            return False
+        if ask and not tab.blank:
+            got = ask_close_tab(self, _shown_name(tab.reference))
+            if got == "cancel":
+                return False
+            if got == "save":
+                self.activate(tab)
+                if self.save_session_as() is None:
+                    return False
+            pane, index = self._tab_place(tab)
+            if pane is None:
+                return False
         if len(self._tabs) <= 1:
             self.close()
-            return
-        was_split = self.split
+            return True
+        for v in list(tab.sides):
+            self.close_side(v)
         self._drop_panel(tab)
         pane.removeTab(pane.indexOf(tab.holder))
         self._tabs.pop(id(tab.holder), None)
         tab.holder.hide()
         tab.holder.deleteLater()
-        if pane.count() == 0:
-            self._remove_pane(pane)
-        elif was_split and not getattr(self, "_closing_many", False):
-            # split: closing a tab on either side goes back to one side (qian); the
-            # side's other tabs join the other side
-            self.unsplit()
+        if not tab.mirror and not tab.blank:
+            _promote_a_mirror(tab.session)
+        if pane.count() == 0 and pane in self._panes:
+            if len(self._panes) > 1:
+                self.remove_synteny()       # the genome below the ribbons comes back
+            if pane in self._panes and pane.count() == 0:
+                self._remove_pane(pane)
+        return True
 
     def _close_others(self, keep: _GenomeTab) -> None:
+        """Close other tabs: one question for all of them."""
+        others = [t for t in self.genome_tabs() if t is not keep]
+        named = [t for t in others if not t.blank]
+        if named:
+            what = _shown_name(named[0].reference) if len(named) == 1 else \
+                f"{len(named)} other genomes"
+            if ask_close_tab(self, what, can_save=False) != "close":
+                return
         self._closing_many = True
         try:
-            for t in list(self.genome_tabs()):
-                if t is not keep:
-                    pane, i = self._tab_place(t)
-                    self.close_tab(i, pane)
+            for t in others:
+                pane, i = self._tab_place(t)
+                if pane is not None:
+                    self.close_tab(i, pane, ask=False)
         finally:
             self._closing_many = False
 
@@ -1931,16 +2288,12 @@ class GenomeBrowserWindow(QMainWindow):
         others = menu.addAction("Close other tabs", lambda: self._close_others(tab))
         others.setEnabled(len(self._tabs) > 1)
         menu.addSeparator()
-        if self.split:
-            side = "left" if self._panes.index(pane) == 1 else "right"
-            if self.splitter.orientation() == Qt.Orientation.Vertical:
-                side = "top" if side == "left" else "bottom"
-            menu.addAction(f"Move to the {side} side", lambda: self.move_to_other_side(tab))
-            menu.addAction("Back to one side", self.unsplit)
-        else:
-            act = menu.addAction("Move to a new side (split)",
-                                 lambda: self.move_to_other_side(tab))
-            act.setEnabled(pane.count() > 1)
+        act = menu.addAction("Split", lambda: self.add_side(tab))
+        act.setEnabled(not tab.blank and len(tab.sides) + 1 < MAX_SIDES)
+        act.setToolTip("This genome again on a new side of its tab (up to 6): its own "
+                       "place and zoom, the same tracks and gene edits")
+        if tab.sides:
+            menu.addAction("Unsplit", lambda: self.unsplit(tab))
         menu.addSeparator()
         # Chrome-like: put the genome in another window, or in a window of its own
         others = browser_windows(exclude=self)
@@ -1957,29 +2310,7 @@ class GenomeBrowserWindow(QMainWindow):
         act.setToolTip("The tab stays; it loads again from its session when shown")
         return menu
 
-    def move_to_other_side(self, tab: _GenomeTab | None = None) -> bool:
-        """Put a tab on the other side, splitting the window when it has one side."""
-        tab = tab or self._tab()
-        pane, i = self._tab_place(tab)
-        if pane is None:
-            return False
-        if not self.split:
-            if pane.count() < 2:
-                return False            # nothing would stay on the left
-            target = self._add_pane()
-        else:
-            target = self._panes[1 - self._panes.index(pane)]
-        pane.removeTab(i)
-        j = target.addTab(tab.holder, tab.reference.name)
-        self._label_tab(tab)
-        target.setCurrentIndex(j)
-        tab.hidden_since = None
-        self._set_active(target)
-        if pane.count() == 0:
-            self._remove_pane(pane)
-        if not tab.loaded and self.isVisible():
-            QTimer.singleShot(0, self, lambda t=tab: self._ensure_loaded(t))
-        return True
+
 
     # ------------------------------------------ a tab to another side or window
 
@@ -2028,40 +2359,30 @@ class GenomeBrowserWindow(QMainWindow):
             traceback.print_exc()
 
     def _move_tab(self, tab: _GenomeTab, pane: QTabWidget, index: int) -> None:
-        """A tab to ``index`` of ``pane`` of this window (the other side, or another
-        place on its own row)."""
+        """A tab to ``index`` of its own row (tabs do not go to other sides: the sides
+        of a genome show only that genome, qian 2026-12-16)."""
         src, i = self._tab_place(tab)
-        if src is None or pane not in self._panes:
+        if src is None or src is not pane:
             return
-        if src is pane:
-            if index < 0 or index > pane.count():
-                index = pane.count()
-            if index > i:
-                index -= 1
-            if index != i:
-                pane.tabBar().moveTab(i, index)
-            pane.setCurrentIndex(pane.indexOf(tab.holder))
-            return
-        src.removeTab(i)
-        j = pane.insertTab(index, tab.holder, tab.reference.name)
-        self._label_tab(tab)
-        pane.setCurrentIndex(j)
-        tab.hidden_since = None
-        self._set_active(pane)
-        if src.count() == 0:
-            self._remove_pane(src)
-        if not tab.loaded and self.isVisible():
-            QTimer.singleShot(0, self, lambda t=tab: self._ensure_loaded(t))
+        if index < 0 or index > pane.count():
+            index = pane.count()
+        if index > i:
+            index -= 1
+        if index != i:
+            pane.tabBar().moveTab(i, index)
+        pane.setCurrentIndex(pane.indexOf(tab.holder))
 
     def release_tab(self, tab: _GenomeTab) -> bool:
         """Take a tab off this window (it goes to another one), view and all."""
+        if self.synteny is not None:
+            self.remove_synteny()
         pane, i = self._tab_place(tab)
         if pane is None:
             return False
         last = len(self._tabs) <= 1
-        if self.synteny is not None:
-            self.remove_synteny()
         self._unwire_panel(tab)
+        for v in tab.sides:                  # its sides go along, inside its page
+            self._unwire_panel(v)
         pane.removeTab(i)
         self._tabs.pop(id(tab.holder), None)
         if last:
@@ -2091,6 +2412,8 @@ class GenomeBrowserWindow(QMainWindow):
         j = pane.insertTab(index, holder, tab.reference.name)
         self._label_tab(tab)
         self._wire_panel(tab)
+        for v in tab.sides:
+            self._wire_panel(v)
         tab.hidden_since = None
         pane.setCurrentIndex(j)
         self._set_active(pane)
@@ -2119,9 +2442,8 @@ class GenomeBrowserWindow(QMainWindow):
     # set by the app's window manager: a new browser window set up like the others
     new_window = None
 
-    def _tab_to_new_window(self, tab: _GenomeTab, pos):
-        """A tab dropped away from every tab row: a window of its own, the size of
-        this one, with the tab under the pointer."""
+    def _make_window(self):
+        """A new browser window set up like this one (empty)."""
         maker = self.new_window
         win = maker() if callable(maker) else None
         if win is None:
@@ -2131,6 +2453,22 @@ class GenomeBrowserWindow(QMainWindow):
             win.openRequested.connect(self.openRequested)
             win.new_window = self.new_window
         win.resize(self.size())
+        return win
+
+    @staticmethod
+    def _fill_new_window_menus(win) -> None:
+        # its menus as a window opened with a genome has them (it began blank)
+        try:
+            win._fill_file_menu()
+            win._fill_tracks_menu()
+            win.panel.genes.fill_menu(win.curation_menu)
+        except Exception:  # noqa: BLE001, S110 - they fill again when opened
+            pass
+
+    def _tab_to_new_window(self, tab: _GenomeTab, pos):
+        """A tab dropped away from every tab row: a window of its own, the size of
+        this one, with the tab under the pointer."""
+        win = self._make_window()
         win.move(max(0, pos.x() - 120), max(0, pos.y() - 14))
         if not win.adopt_tab(self, tab):
             win.close()
@@ -2140,15 +2478,31 @@ class GenomeBrowserWindow(QMainWindow):
         win.activateWindow()
         for t in win._visible_tabs():
             win._ensure_loaded(t)
-        # its menus as a window opened with a genome has them (it began blank)
-        try:
-            win._fill_file_menu()
-            win._fill_tracks_menu()
-            win.panel.genes.fill_menu(win.curation_menu)
-        except Exception:  # noqa: BLE001, S110 - they fill again when opened
-            pass
+        self._fill_new_window_menus(win)
         win._place_under(pos)
         return win
+
+    def _open_in_new_window(self, session: Path, reference: Path,
+                            open_tab: _GenomeTab | None) -> _GenomeTab | None:
+        """Sessions > Open in new window: the genome in a window of its own (a genome
+        open here already moves there, unless it is this window's only one)."""
+        pos = self.mapToGlobal(self.rect().topLeft()) + QPoint(60, 60)
+        if open_tab is not None:
+            if len(self._tabs) > 1:
+                self._tab_to_new_window(open_tab, pos)
+            else:
+                self.activate(open_tab)
+            return open_tab
+        win = self._make_window()
+        win.move(pos)
+        tab = win.add_genome(session, reference, activate=True)
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        for t in win._visible_tabs():
+            win._ensure_loaded(t)
+        self._fill_new_window_menus(win)
+        return tab
 
     def _place_under(self, pos) -> None:
         """Move the window so its first tab sits under the global point ``pos``."""
@@ -2164,20 +2518,130 @@ class GenomeBrowserWindow(QMainWindow):
             return frame + bar.mapTo(self, r.center())
         return QPoint(140, 14)
 
-    def unsplit(self) -> None:
-        """All tabs back on one side."""
-        if not self.split:
+    def add_side(self, tab: _GenomeTab | None = None) -> _GenomeTab | None:
+        """View > Split (⌘\\): the genome in front again on a new side of its tab, at
+        the place of the side in use, with its own place and zoom from then on. It
+        works with one tab; up to MAX_SIDES sides (qian 2026-12-16)."""
+        src = tab or self._tab()
+        if src is None or src.blank or self._closing:
+            return None
+        main = self._main(src)
+        if len(main.sides) + 1 >= MAX_SIDES or self._tab_place(main)[0] is None:
+            return None
+        self.activate(main)
+        if src.panel is not None and src.loaded and not src.mirror:
+            src.panel._remember_tracks()          # the new side reads these tracks
+        holder = QWidget()                      # its cell goes to the tab's grid
+        box = QVBoxLayout(holder)
+        box.setContentsMargins(0, 0, 0, 0)
+        new = _GenomeTab(holder, main.session, main.reference)
+        new.mirror = True
+        new.owner = main
+        new.start_at = src
+        main.sides.append(new)
+        self._show_placeholder(new)
+        main.front = new
+        self._arrange_tab(main)
+        self._after_switch()
+        if self.isVisible():
+            QTimer.singleShot(0, self, lambda t=new: self._ensure_loaded(t))
+        self._start_catch_up()
+        return new
+
+    def close_side(self, view: _GenomeTab) -> bool:
+        """× on a side: it goes, the others share the room."""
+        main = view.owner
+        if main is None or view not in main.sides:
+            return False
+        main.sides.remove(view)
+        if main.front is view:
+            main.front = main
+        self._unwire_panel(view)
+        self._drop_panel(view)
+        view.cell.hide()
+        view.cell.setParent(None)
+        view.cell.deleteLater()
+        view.holder.deleteLater()
+        self._arrange_tab(main)
+        if not self._closing:
+            self._after_switch()
+        return True
+
+    def _style_sides(self, main: _GenomeTab) -> None:
+        views = [main, *main.sides]
+        split = len(views) > 1
+        front = main.front if main.front in views else main
+        name = _shown_name(main.reference)
+        for k, v in enumerate(views, 1):
+            try:
+                v.header.setVisible(split)
+                if split:
+                    v.header.set_text(k, name, v is front, v is not main)
+            except RuntimeError:
+                pass
+
+    def _arrange_tab(self, main: _GenomeTab) -> None:
+        """Lay a genome tab's sides out in its page (see side_rows)."""
+        views = [main, *main.sides]
+        lay = main.holder.layout()
+        old = main.grid
+        if len(views) == 1:
+            if old is not None:
+                lay.addWidget(main.cell)
+                main.cell.show()
+                main.grid = None
+                old.hide()
+                old.setParent(None)
+                old.deleteLater()
+            self._style_sides(main)
             return
-        left, right = self._panes
-        front = self._tab(None, right)
-        while right.count():
-            t = self._tab(0, right)
-            right.removeTab(0)
-            left.addTab(t.holder, t.reference.name)
-            self._label_tab(t)
-        self._remove_pane(right)
-        if front is not None:
-            self.activate(front)
+        n = len(views)
+        top = n if n <= 3 else (n + 1) // 2
+        rows = [views[:top], views[top:]] if n > 3 else [views]
+        grid = QSplitter(Qt.Orientation.Vertical, main.holder)
+        grid.setObjectName("GenomeSides")
+        grid.setChildrenCollapsible(False)
+        for r in rows:
+            row = QSplitter(Qt.Orientation.Horizontal, grid)
+            row.setObjectName("GenomeSidesRow")
+            row.setChildrenCollapsible(False)
+            for v in r:
+                row.addWidget(v.cell)
+                v.cell.show()
+            grid.addWidget(row)
+        lay.addWidget(grid)
+        main.grid = grid
+        if old is not None:
+            old.hide()
+            old.setParent(None)
+            old.deleteLater()
+        self._style_sides(main)
+        self._even_grid(main)
+        QTimer.singleShot(0, self, lambda m=main: self._even_grid(m))
+
+    @staticmethod
+    def _even_grid(main: _GenomeTab) -> None:
+        g = main.grid
+        if g is None:
+            return
+        try:
+            k = g.count()
+            g.setSizes([max(g.height(), 2 * k) // k] * k)
+            for i in range(k):
+                row = g.widget(i)
+                n = row.count()
+                row.setSizes([max(row.width(), g.width(), 2 * n) // n] * n)
+        except RuntimeError:
+            pass
+
+
+    def unsplit(self, tab: _GenomeTab | None = None) -> None:
+        """View > Unsplit: the genome's added sides close (the tab stays)."""
+        main = self._main(tab or self._tab())
+        if main is None:
+            return
+        for v in list(main.sides):
+            self.close_side(v)
 
     # ------------------------------------------------- opening genomes, sessions
 
@@ -2202,76 +2666,97 @@ class GenomeBrowserWindow(QMainWindow):
                                 f"Could not open {Path(path).name}.\n\n{exc}")
             return None
         open_tab = self._tab_of_session(session)
+        if where == WHERE_WINDOW:
+            return self._open_in_new_window(session, reference, open_tab)
         if open_tab is not None:
-            if where == WHERE_SIDE and self._tab_place(open_tab)[0] is self.active_pane:
-                self.move_to_other_side(open_tab)
             self.activate(open_tab)
             return open_tab
-        current = self._tab()
-        if where == WHERE_SIDE:
-            if not self.split:
-                self._add_pane()
-            pane = self._panes[1 - self._active]
-            return self.add_genome(session, reference, activate=True, pane=pane)
+        current = self._main(self._tab())
         if where == WHERE_REPLACE and current is not None:
+            if not self._may_replace(current):
+                return None
             pane, i = self._tab_place(current)
+            if pane is None:
+                return self.add_genome(session, reference, activate=True)
             tab = self.add_genome(session, reference, activate=True, pane=pane, index=i)
-            self.close_tab(pane.indexOf(current.holder), pane)
+            j = pane.indexOf(current.holder)
+            if j >= 0:
+                self.close_tab(j, pane, ask=False)
             return tab
         return self.add_genome(session, reference, activate=True)
 
+    def _may_replace(self, tab: _GenomeTab) -> bool:
+        """A session opening in place of ``tab``: ask first when the view's tracks
+        are not saved as a session of their own (qian 2026-12-16)."""
+        if tab.blank or not tab.loaded or not is_working_session(tab.session):
+            return True
+        if not any(v.panel is not None and v.panel.canvas.tracks
+                   for v in (tab, *tab.sides)):
+            return True
+        got = ask_replace_view(self, _shown_name(tab.reference))
+        if got == "cancel":
+            return False
+        if got == "save":
+            self.activate(tab)
+            return self.save_session_as() is not None
+        return True
+
     def restore_layout(self, layout: dict) -> None:
-        """The tabs (and sides) of last time; only the tabs in front load now."""
+        """The tabs of last time in one row (older layouts with several sides join
+        it); only the tab in front loads now."""
         sides = layout.get("sides") or []
-        for k, sessions in enumerate(sides[:2]):
-            if k >= len(self._panes):
-                self._add_pane()
-            pane = self._panes[k]
-            for pos, s in enumerate(sessions):
-                ref = session_reference(s)
-                if ref is None:
-                    continue
-                tab = self._tab_of_session(s)
-                if tab is None:
-                    tab = self.add_genome(s, ref, activate=False, pane=pane)
-                else:
-                    was, i = self._tab_place(tab)
-                    if was is not pane:          # the tab that opened the window
-                        was.removeTab(i)
-                        pane.addTab(tab.holder, tab.reference.name)
-                        self._label_tab(tab)
-                pane.tabBar().moveTab(pane.indexOf(tab.holder), min(pos, pane.count() - 1))
-        for pane in list(self._panes):
-            if pane.count() == 0:
-                self._remove_pane(pane)
-        for k, i in enumerate(layout.get("current") or []):
-            if k < len(self._panes) and 0 <= i < self._panes[k].count():
-                self._panes[k].setCurrentIndex(i)
-        self._set_active(self._panes[min(layout.get("active", 0), len(self._panes) - 1)])
+        pane = self._panes[0]
+        order = [s for side in sides for s in side]
+        for pos, s in enumerate(order):
+            ref = session_reference(s)
+            if ref is None:
+                continue
+            tab = self._tab_of_session(s)
+            if tab is None:
+                tab = self.add_genome(s, ref, activate=False, pane=pane)
+            pane.tabBar().moveTab(pane.indexOf(tab.holder), min(pos, pane.count() - 1))
+        k = layout.get("active", 0) or 0
+        cur = layout.get("current") or []
+        try:
+            front = self._tab_of_session(sides[k][cur[k]])
+        except (IndexError, TypeError):
+            front = None
+        if front is not None:
+            self.activate(front)
         syn = layout.get("synteny") or {}
-        if self.split and syn.get("paf") and Path(syn["paf"]).is_file():
+        refs = syn.get("genomes") or []
+        if syn.get("paf") and Path(syn["paf"]).is_file() and len(refs) == 2:
             from editbrowser.widgets.synteny_view import start_synteny
 
             QTimer.singleShot(0, self, lambda: start_synteny(
-                self, Path(syn["paf"]), refs=syn.get("genomes")))
+                self, Path(syn["paf"]), refs=refs))
 
     def _layout(self) -> dict:
-        return {"sides": [[str(t.session) for t in self.genome_tabs(p) if not t.blank]
-                          for p in self._panes],
-                "current": [p.currentIndex() for p in self._panes],
-                "active": self._active,
+        # one row of tabs (the genome below the synteny ribbons too); the sides of a
+        # genome are not reopened
+        row = [t for p in self._panes for t in self.genome_tabs(p)
+               if not t.blank and not t.mirror]
+        front = self._main(self._tab(None, self._panes[0]))
+        cur = row.index(front) if front in row else 0
+        return {"sides": [[str(t.session) for t in row]],
+                "current": [cur],
+                "active": 0,
                 "synteny": self.synteny.state() if self.synteny is not None else {}}
 
     # ---------------------------------------------------------- linked sides
 
     def _make_view_actions(self) -> None:
-        self.split_action = QAction("Split into two sides", self)
-        self.split_action.setCheckable(True)
+        self.split_action = QAction("Split", self)
         self.split_action.setShortcut(QKeySequence("Ctrl+\\"))
-        self.split_action.setToolTip("The tab in front moves to a side of its own")
-        self.split_action.triggered.connect(self._toggle_split)
+        self.split_action.setToolTip(
+            "The genome in front again on a new side of its tab (up to 6), with its own "
+            "place and zoom, to compare places of one genome")
+        self.split_action.triggered.connect(lambda _c=False: self.add_side())
         self.addAction(self.split_action)
-        self.link_action = QAction("Link navigation of the two sides", self)
+        self.unsplit_action = QAction("Unsplit", self)
+        self.unsplit_action.setToolTip("Close the sides added to the genome in front")
+        self.unsplit_action.triggered.connect(lambda _c=False: self.unsplit())
+        self.link_action = QAction("Link navigation of the sides", self)
         self.link_action.setCheckable(True)
         self.link_action.setChecked(QSettings().value(_LINK_KEY, False, type=bool))
         self.link_action.setToolTip("Zooming or scrolling one side takes the other to the "
@@ -2310,18 +2795,18 @@ class GenomeBrowserWindow(QMainWindow):
         menu_bar.fill_display_menu(self, menu.addMenu("Display"))
         menu_bar.fill_appearance_menu(self, menu.addMenu("Appearance"))
         menu.addSeparator()
-        self.split_action.setChecked(self.split)
+        main = self._main(self._tab())
+        self.split_action.setEnabled(main is not None and not main.blank
+                                     and len(main.sides) + 1 < MAX_SIDES)
         menu.addAction(self.split_action)
+        self.unsplit_action.setEnabled(main is not None and bool(main.sides))
+        menu.addAction(self.unsplit_action)
         menu.addAction(self.link_action)
         self.link_action.setEnabled(self.split)
         from editbrowser.widgets.synteny_view import fill_view_menu
 
         fill_view_menu(self, menu)
         menu.addSeparator()
-        act = menu.addAction("Move tab to the other side", lambda: self.move_to_other_side())
-        act.setEnabled(self.split)
-        act = menu.addAction("Back to one side", self.unsplit)
-        act.setEnabled(self.split)
         n = sum(1 for t in self.genome_tabs()
                 if t.panel is not None and t not in self._visible_tabs())
         act = menu.addAction(f"Unload hidden tabs now ({n})",
@@ -2405,12 +2890,51 @@ class GenomeBrowserWindow(QMainWindow):
             genes = None
         return show_colour_scheme(self, genes)
 
-    def _toggle_split(self, on: bool) -> None:
-        if on and not self.split:
-            if not self.move_to_other_side():
-                self.split_action.setChecked(False)
-        elif not on and self.split:
-            self.unsplit()
+    # ---------------------------------------- two views of one genome in step
+
+    def _catch_up(self, tab: _GenomeTab) -> bool:
+        """Edits made in another view of this genome (another side): drawn here."""
+        panel = tab.panel
+        if panel is None or not tab.loaded:
+            return False
+        moved = False
+        try:
+            for t in list(panel.canvas.tracks):
+                fn = getattr(t, "catch_up", None)
+                if fn is not None and fn():
+                    panel.canvas.gene_track_changed(t)
+                    moved = True
+            if moved:
+                genes = getattr(panel, "genes", None)
+                if genes is not None:
+                    genes.refresh()
+        except Exception:  # noqa: BLE001, S110 - a Qt handler must not raise
+            pass
+        return moved
+
+    CATCH_UP_MS = 150
+
+    def _start_catch_up(self) -> None:
+        t = getattr(self, "_catch_timer", None)
+        if t is None:
+            t = QTimer(self)
+            t.setInterval(self.CATCH_UP_MS)
+            t.timeout.connect(self._catch_up_all)
+            self._catch_timer = t
+        if not t.isActive():
+            t.start()
+
+    def _catch_up_all(self) -> None:
+        """While a genome is shown twice (in any window), each view takes in the
+        edits made in the other one (a few times a second; a number compare)."""
+        if self._closing:
+            return
+        if not any(t.mirror for w in _all_windows() for t in w._all_views()):
+            self._catch_timer.stop()
+            return
+        for w in _all_windows():
+            for t in w._visible_tabs():
+                w._catch_up(t)
 
     def _set_link(self, on: bool) -> None:
         QSettings().setValue(_LINK_KEY, bool(on))
@@ -2426,7 +2950,7 @@ class GenomeBrowserWindow(QMainWindow):
         if self._linking or self._closing or not self.split \
                 or not self.link_action.isChecked():
             return
-        src = self._tabs.get(id(holder))
+        src = self._view_of(holder)
         visible = self._visible_tabs()
         if src is None or src not in visible or src.panel is None:
             return
@@ -2481,6 +3005,10 @@ class GenomeBrowserWindow(QMainWindow):
         if tab.loaded:
             panel._remember_tracks()
             panel._save_nav()
+        for v in tab.sides:                 # its sides go to sleep with it
+            if v.panel is not None and not _busy(v.panel):
+                self._drop_panel(v)
+                self._show_placeholder(v)
         self._drop_panel(tab)
         self._show_placeholder(tab)
         self._label_tab(tab)
@@ -2509,7 +3037,7 @@ class GenomeBrowserWindow(QMainWindow):
         tab.panel = None
         tab.loaded = False
         panel.hide()
-        tab.holder.layout().removeWidget(panel)
+        tab.box.layout().removeWidget(panel)
         panel.setParent(None)
         panel.deleteLater()
 
@@ -2720,10 +3248,13 @@ class GenomeBrowserWindow(QMainWindow):
         from editbrowser.backends import web_sessions as _wsx2
 
         _wsx2.forget_auto(out)          # saved by the user: listed again
-        self.session = out
-        panel._path = out
+        main = self._main(self._tab())
+        for v in (main, *main.sides):        # a genome's sides read the same session
+            v.session = out
+            if v.panel is not None:
+                v.panel._path = out
         remember_session(out)
-        self._label_tab(self._tab())
+        self._label_tab(main)
         return out
 
     def _fill_bookmarks_menu(self) -> None:
@@ -2870,7 +3401,7 @@ class GenomeBrowserWindow(QMainWindow):
         current = self._tab()
         if current is not None and not current.blank:
             remember_session(current.session)
-        for t in self.genome_tabs():
+        for t in self._all_views():
             if t.panel is not None:
                 self._shutdown_panel(t.panel)
         if self._tabs:

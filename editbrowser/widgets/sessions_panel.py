@@ -3,7 +3,7 @@
 Lists ``.rvgb`` sessions under Gene editor. Store / Load open the same dialogs as
 File > Save Session… / Open Session…; clicking a name opens it in place of the
 genome in front, a middle click opens it in a new tab, and its right-click menu
-also opens it on the other side of a split window.
+also opens it in a new window.
 """
 
 from __future__ import annotations
@@ -79,8 +79,8 @@ class SessionsPanel(QWidget):
     storeRequested = Signal(object)  # Path | None (None → pick a file)
     newRequested = Signal()          # a new blank tab: choose its genome there
     renamed = Signal(object, object)  # old Path, new Path
-    # Path, "replace" | "tab" | "side": in place of the genome in front, in a new tab,
-    # or on the other side of the window
+    # Path, "replace" | "tab" | "window": in place of the genome in front, in a new
+    # tab, or in a window of its own
     openInRequested = Signal(object, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -421,11 +421,10 @@ class SessionsPanel(QWidget):
         menu = QMenu(self)
         menu.addAction("Open", lambda: self.openInRequested.emit(path, "replace"))
         menu.addAction("Open in new tab", lambda: self.openInRequested.emit(path, "tab"))
-        side = menu.addAction("Open to split window",
-                              lambda: self.openInRequested.emit(path, "side"))
-        # already split: grey (a third side is not made; use the other side's rail)
-        win = self.window()
-        side.setEnabled(not bool(getattr(win, "split", False)))
+        # sides show one genome only: another genome goes to a window of its own
+        # (qian 2026-12-16; was Open to split window)
+        menu.addAction("Open in new window",
+                       lambda: self.openInRequested.emit(path, "window"))
         if more:
             menu.addSeparator()
             import platform as _platform

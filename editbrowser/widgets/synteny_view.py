@@ -1,9 +1,11 @@
-"""Two genomes linked by synteny: a PAF between the genomes of the two sides of a
-split window draws ribbons between them, keeps them in step and copies a gene model
-to the other genome.
+"""Two genomes linked by synteny: a PAF between two genome tabs of a window draws
+ribbons between them, keeps them in step and copies a gene model to the other
+genome.
 
-View > Synteny ribbons from PAF… (split window): the two sides go one above the
-other, with a strip of ribbons between them. Each ribbon joins an aligned block of
+View > Synteny ribbons from PAF… (two genome tabs open): the genome in front and the
+other genome of the PAF (else the next tab) are shown one above the other, with a
+strip of ribbons between them; the one below leaves the tab row until the ribbons
+are removed (sides show one genome only, qian 2026-12-16). Each ribbon joins an aligned block of
 the genome on top to the same block of the genome below (blue: same orientation,
 gold: inverted). With Link navigation on, moving one side takes the other to the
 matching place through the alignment (not by sequence name). Right-click a gene >
@@ -12,7 +14,7 @@ into the edit track of the other genome as a new, not reviewed gene.
 
 The window keeps the link while both genomes are in front; another genome in front
 on either side shows a short note in the strip instead. Going back to one side
-removes it. The PAF is remembered with the window's tabs (open again at the next
+puts the genome below back in the tab row. The PAF is remembered with the window's tabs (open again at the next
 start)."""
 
 from __future__ import annotations
@@ -106,7 +108,7 @@ class SyntenyLink(QObject):
         """(tab on top, tab below, map side of the one on top), or None when the two
         genomes of the link are not both in front."""
         win = self.win
-        if not win.split or len(win._panes) < 2:
+        if len(win._panes) < 2:
             return None
         top, bottom = (win._tab(None, p) for p in win._panes[:2])
         if top is None or bottom is None or top.panel is None or bottom.panel is None:
@@ -490,15 +492,54 @@ class SyntenyStrip(QWidget):
 def fill_view_menu(win, menu) -> None:
     """View menu entries (after Link navigation)."""
     act = menu.addAction("Synteny ribbons from PAF…", lambda: choose_paf(win))
-    act.setEnabled(win.split)
-    act.setToolTip("A whole-genome alignment (PAF) of the two genomes in front: ribbons "
-                   "between the two sides, which then follow each other through it")
+    act.setEnabled(len(win._panes) == 2 or len(_genomes(win)) >= 2)
+    act.setToolTip("A whole-genome alignment (PAF) of the genome in front and another "
+                   "open genome: the two one above the other with ribbons between, "
+                   "following each other through it")
     if getattr(win, "synteny", None) is not None:
         menu.addAction("Remove synteny ribbons", win.remove_synteny)
 
 
+def _genomes(win) -> list:
+    """The genome tabs of the window (no blank tab)."""
+    return [t for t in win.genome_tabs() if not t.blank]
+
+
+def _show_below(win, front, refs=None) -> bool:
+    """The other genome of the link (by ``refs``, else the tab after ``front``) goes
+    below the genome in front, out of the tab row."""
+    tabs = _genomes(win)
+    others = [t for t in tabs if t is not front]
+    if front is None or front.blank or not others:
+        return False
+    other = None
+    if refs is not None:
+        want = {Path(r) for r in refs} - {front.reference}
+        other = next((t for t in others if t.reference in want), None)
+        if other is None:
+            return False
+    if other is None:
+        k = tabs.index(front)
+        other = tabs[k + 1] if k + 1 < len(tabs) else tabs[k - 1]
+    pane0, i = win._tab_place(other)
+    if pane0 is None:
+        return False
+    win._home = i                    # its place in the row, back there afterwards
+    pane0.removeTab(i)
+    pane = win._add_pane()
+    pane.addTab(other.holder, other.reference.name)
+    win._label_tab(other)
+    pane.setCurrentWidget(other.holder)
+    other.hidden_since = None
+    win.activate(front)
+    win._update_tab_bars()
+    if not other.loaded and win.isVisible():
+        win._ensure_loaded(other)
+    return True
+
+
 def choose_paf(win, path: str | None = None):
-    if not win.split:
+    if len(win._panes) != 2 and len(_genomes(win)) < 2:
         return None
     if path is None:
         start = str(win._tab().reference.parent) if win._tab() is not None else ""
@@ -511,10 +552,14 @@ def choose_paf(win, path: str | None = None):
 
 
 def start_synteny(win, path: Path, wait: bool = False, refs=None):
-    """Link the two genomes in front through ``path``; the window's sides go one above
+    """Link the genome in front and another one through ``path``: the two one above
     the other with the ribbons between them."""
-    tabs = [win._tab(None, p) for p in win._panes[:2]]
-    if len(tabs) < 2 or any(t is None or t.blank for t in tabs):
+    if len(win._panes) == 1:
+        front = win._main(win._tab())
+        if not _show_below(win, front, refs):
+            return None
+    tabs = [win._main(win._tab(None, p)) for p in win._panes[:2]]
+    if len(win._panes) != 2 or any(t is None or t.blank for t in tabs):
         return None
     top, bottom = tabs
     if refs is not None and (Path(refs[1]), Path(refs[0])) == (top.reference,
@@ -555,9 +600,26 @@ def remove_synteny(win, keep_layout: bool = False) -> None:
     link.strip.deleteLater()
     if not keep_layout:
         win.splitter.setOrientation(Qt.Orientation.Horizontal)
+        # the genome below goes back to its place in the tab row
+        if len(win._panes) > 1:
+            top, below = win._panes[0], win._panes[1]
+            front = win._main(win._tab(None, top))
+            home = getattr(win, "_home", -1)
+            while below.count():
+                w = below.widget(0)
+                t = win._tabs.get(id(w))
+                below.removeTab(0)
+                top.insertTab(home if 0 <= home <= top.count() else -1, w,
+                              t.reference.name if t is not None else "")
+                if t is not None:
+                    win._label_tab(t)
+            win._remove_pane(below)
+            if front is not None:
+                win.activate(front)
         n = len(win._panes)
         width = max(win.splitter.width(), 2 * n)
         win.splitter.setSizes([width // n] * n)
+        win._update_tab_bars()
     link.deleteLater()
 
 
@@ -565,7 +627,7 @@ def even_sides(win) -> bool:
     """Both genomes the same height, the strip between them; False when there is no
     synteny link (the window shares the width as usual)."""
     link = getattr(win, "synteny", None)
-    if link is None or not win.split:
+    if link is None or len(win._panes) < 2:
         return False
     total = max(win.splitter.height(), 3 * STRIP_H)
     side = (total - STRIP_H) // 2

@@ -234,7 +234,7 @@ class LayoutPanel(QWidget):
             "the usual way.")
         form.addRow("", self.gpu_reads)
         self.read_window = NoWheelSpinBox(self)
-        self.read_window.setRange(10, 1000)
+        self.read_window.setRange(10, 2000)
         self.read_window.setSingleStep(50)
         self.read_window.setSuffix(" kb")
         self.read_window.setFixedHeight(RAIL_FIELD_H)

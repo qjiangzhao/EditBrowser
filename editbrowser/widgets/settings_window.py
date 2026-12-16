@@ -78,7 +78,7 @@ class SettingsWindow(Dialog):
         ("scroll", "Scroll wait", (0, 100, 10), "", " %", "",
          "Scrolling sideways at read zoom waits until this share of the read columns "
          "in view is drawn. 100 %: never a blank read column; 0 %: never waits."),
-        ("window", "Reads up to", (10, 1000, 50), "", " kb", "",
+        ("window", "Reads up to", (10, 2000, 50), "", " kb", "",
          "The widest view that shows reads and splice junctions from reads. Wider "
          "views show the coverage only."),
         ("max", "Max reads", (100, 10_000, 250), "", " k", "",

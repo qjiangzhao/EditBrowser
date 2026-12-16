@@ -720,6 +720,27 @@ def _zoom_log(canvas, what: str, x, **more) -> None:
         pass
 
 
+class _OpaqueFoldButton(QToolButton):
+    """The name column's ‹ / › button. On the GPU view it floats over the native GPU
+    window, where nothing paints behind a see-through button: dragging the column edge
+    left a smear of old buttons. It paints the canvas's background first (qian
+    2026-12-16)."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        try:
+            from PySide6.QtGui import QPainter
+
+            vp = self.parentWidget()
+            canvas = vp.parentWidget() if vp is not None and vp.parentWidget() else vp
+            src = canvas if canvas is not None else self
+            p = QPainter(self)
+            p.fillRect(self.rect(), src.palette().color(src.palette().ColorRole.Window))
+            p.end()
+        except Exception:  # noqa: BLE001 - a Qt handler must not raise
+            pass
+        super().paintEvent(event)
+
+
 class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
     INFO_H = 48          # details of the selected sequence, foot of the name column
 
@@ -1777,6 +1798,10 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
         if event.type() == QEvent.Type.MouseMove and self._gene_drag is None \
                 and self._track_resize is None and not self._edge_drag:
             self._sync_hover_cursor(event.position())
+        if event.type() == QEvent.Type.Leave:
+            # the GPU view's own window sends its Leave to the viewport only; the
+            # canvas's leaveEvent may never come (pointer out over the toolbar)
+            self._pointer_left()
         return super().viewportEvent(event)
 
     def _sync_hover_cursor(self, pos: QPointF) -> None:
@@ -1963,9 +1988,7 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
     def _fold_button(self):
         btn = self._fold_btn
         if btn is None:
-            from PySide6.QtWidgets import QToolButton
-
-            btn = self._fold_btn = QToolButton(self.viewport())
+            btn = self._fold_btn = _OpaqueFoldButton(self.viewport())
             btn.setObjectName("LabelFold")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setAutoRaise(True)
@@ -2089,18 +2112,55 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
+        self._pointer_left()
+        super().leaveEvent(event)
+
+    def _pointer_in_view(self) -> bool:
+        vp = self.viewport()
+        return vp.isVisible() and vp.rect().contains(vp.mapFromGlobal(QCursor.pos()))
+
+    def _pointer_left(self) -> None:
         # A tooltip (or the viewport, which is a child) sends Leave while the pointer
         # is still over the tracks. The height cursor is an app override so a tooltip
         # Leave cannot steal it; only drop it once the pointer has actually left.
-        dragging = self._gene_drag is not None or self._track_resize is not None
-        if not self._edge_drag and not dragging and not self.viewport().rect().contains(
-                self.viewport().mapFromGlobal(QCursor.pos())):
-            self._apply_resize_cursor(False)
-            self._resize_hover = None
-            self.viewport().unsetCursor()
-            self._hide_track_hover()
-        self.set_ruler_hover(None)
-        super().leaveEvent(event)
+        try:
+            dragging = self._gene_drag is not None or self._track_resize is not None
+            if not self._edge_drag and not dragging and not self._pointer_in_view():
+                self._apply_resize_cursor(False)
+                self._resize_hover = None
+                self.viewport().unsetCursor()
+                self._hide_track_hover()
+            self.set_ruler_hover(None)
+        except Exception:  # noqa: BLE001, S110 - a Qt handler must not raise
+            pass
+
+    def set_ruler_hover(self, x: float | None) -> None:
+        super().set_ruler_hover(x)
+        # The position line must go when the pointer leaves, even when no Leave
+        # comes: with the GPU view in its own window, leaving fast over the toolbar
+        # sometimes sends none and the line stayed (qian 2026-12-16). While the line
+        # shows, look where the pointer is a few times a second.
+        t = getattr(self, "_hover_watch", None)
+        if x is None:
+            if t is not None:
+                t.stop()
+            return
+        if t is None:
+            t = QTimer(self)
+            t.setInterval(150)
+            t.timeout.connect(self._check_hover_left)
+            self._hover_watch = t
+        if not t.isActive():
+            t.start()
+
+    def _check_hover_left(self) -> None:
+        try:
+            if getattr(self, "_ruler_hover", None) is None:
+                self._hover_watch.stop()
+            elif not self._pointer_in_view():
+                self._pointer_left()
+        except Exception:  # noqa: BLE001, S110 - a Qt handler must not raise
+            pass
 
     def _hover_timer(self) -> QTimer:
         t = getattr(self, "_track_hover_timer", None)
@@ -4507,7 +4567,8 @@ class _NavFolder(QObject):
 
     def _items(self) -> list:
         p = self.panel
-        return [getattr(p, n, None) for n in ("_dot_btn", "_image_btn", "_copy_pos_btn",
+        return [getattr(p, n, None) for n in ("_split_btn", "_dot_btn", "_image_btn",
+                                               "_copy_pos_btn",
                                                "_mark_btn", "_nav_fit_btn", "_select_btn",
                                                "_zoom_slider", "_zoom_in_btn",
                                                "_zoom_out_btn")]
@@ -5355,11 +5416,18 @@ class ContigViewPanel(QWidget):
         dot = make_icon_button(host, "dotplot", "Dot plot of the view",
                                "The selected region (or the view) against itself", h)
         dot.clicked.connect(self._open_dot_plot)
+        # RepeatViewer's split icon: the genome again on a new side (qian 2026-12-16)
+        split_key = "⌘\\" if sys.platform == "darwin" else "Ctrl+\\"
+        split = make_icon_button(host, "split", f"Split ({split_key})",
+                                 "This genome again on a new side, with its own place "
+                                 "and zoom (up to 6); × on a side closes it", h)
+        split.clicked.connect(self._split_view)
         for w in (out_, in_, sl):
             w.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             lay.addWidget(w)
-        for w in (sel, fit, mark, copy_pos, image, dot):
+        for w in (sel, fit, mark, copy_pos, image, dot, split):
             lay.addWidget(w)
+        self._split_btn = split
         self._dot_btn = dot
         self._copy_pos_btn = copy_pos
         self._copy_pos_tip = copy_pos.toolTip()
@@ -5392,7 +5460,8 @@ class ContigViewPanel(QWidget):
             return            # unchanged: setting the style sheets again cost ~1 ms a call
         self._nav_ctl_h = h
         for btn in (self._select_btn, self._nav_fit_btn, self._mark_btn,
-                    self._copy_pos_btn, self._image_btn, self._dot_btn):
+                    self._copy_pos_btn, self._image_btn, self._dot_btn,
+                    self._split_btn):
             style_icon_button(btn, h)
         for btn in (self._zoom_out_btn, self._zoom_in_btn):
             btn.setFixedSize(h, h)
@@ -5445,6 +5514,19 @@ class ContigViewPanel(QWidget):
             a, b = int(span[0]), min(int(span[1]), m.length)
         a, b = max(0, min(a, b)), max(a, b)
         return f"{m.ref_id}:{a + 1}-{max(a + 1, b)}"
+
+    def _split_view(self) -> None:
+        """The top bar's split button: this genome again on a new side of its tab."""
+        try:
+            win = self.window()
+            if not hasattr(win, "add_side"):
+                return
+            view = next((v for v in win._all_views() if v.panel is self), None)
+            win.add_side(view)
+        except Exception:  # noqa: BLE001 - a Qt handler must not raise
+            import traceback
+
+            traceback.print_exc()
 
     def _open_dot_plot(self) -> None:
         """The top bar's Dot plot button: Tools › Dot plot of the view, for this view."""
@@ -8224,9 +8306,13 @@ class ContigViewPanel(QWidget):
         job.finished.connect(job.deleteLater)
         job.start()
 
+    # a second view of a genome open in another tab (a split side): it reads the
+    # session but never writes it, so the two never overwrite each other's place
+    session_readonly = False
+
     def _remember_tracks(self) -> None:
         """Tracks of an .rvmap are remembered per file; a session file is rewritten."""
-        if self._path is None:
+        if self._path is None or self.session_readonly:
             return
         tracks = [t.to_json() for t in self.canvas.tracks]
         if self._session is not None:
@@ -8390,8 +8476,8 @@ class ContigViewPanel(QWidget):
         self._refresh_sessions_panel(Path(target))
 
     def _sessions_open_in(self, path, where: str) -> None:
-        """Sessions rail, a recent .rvgb: in place of this genome, in a new tab, or on
-        the other side (a browser window with tabs); else it is loaded here."""
+        """Sessions rail, a recent .rvgb: in place of this genome, in a new tab, or in
+        a new window (a browser window with tabs); else it is loaded here."""
         win = self.window()
         if hasattr(win, "open_genome_in"):
             win.open_genome_in(Path(path), where)
@@ -9470,7 +9556,7 @@ class ContigViewPanel(QWidget):
         self._save_nav()
 
     def _save_nav(self) -> None:
-        if self._session is None or self._path is None:
+        if self._session is None or self._path is None or self.session_readonly:
             return
         try:
             gt.update_session_extras(self._path, {

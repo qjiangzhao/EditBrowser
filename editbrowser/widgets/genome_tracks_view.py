@@ -3288,7 +3288,9 @@ class GenomeTracksMixin:
         if raw <= 0:
             return 1.0
         mag = 10 ** np.floor(np.log10(raw))
-        for f in (1, 1.5, 2, 3, 5, 7, 10):
+        # fine steps: the top line sits close above the peak (qian 2026-12-16)
+        for f in (1, 1.1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3, 3.5, 4, 4.5, 5, 5.5,
+                  6, 7, 8, 9, 10):
             if raw <= f * mag:
                 return float(f * mag)
         return float(raw)

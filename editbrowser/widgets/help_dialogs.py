@@ -89,7 +89,7 @@ SHORTCUTS: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
         ("Zoom out", ("std:ZoomOut",)),
         ("Back to the previous view", ("Ctrl+[", "std:Back")),
         ("Forward to the next view", ("Ctrl+]", "std:Forward")),
-        ("Split into two sides", ("Ctrl+\\",)),
+        ("Split: the genome again on a new side", ("Ctrl+\\",)),
     ]),
     ("Side panel", "Its tabs, top to bottom", [
         ("Hide or show the side panel", ("Ctrl+0",)),

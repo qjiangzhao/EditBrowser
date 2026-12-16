@@ -28,6 +28,7 @@ import shutil
 import sqlite3
 import tempfile
 import time
+import weakref
 from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -652,6 +653,10 @@ class GeneDocument:
         self.after_edit = None
         self.on_seq: dict[str, dict[str, None]] = {}       # sequence -> its genes
         self._new_serial = 0
+        # every change counts up ``version``; ``_seq_log`` keeps the sequences each
+        # one touched, so several views of one document (split sides) each catch up
+        self.version = 0
+        self._seq_log: list[tuple[int, frozenset]] = []
         self.journal = EditLog(self.path) if journal else None
         say = progress or (lambda status, frac: None)
         say("Reading…", 0.0)
@@ -742,10 +747,12 @@ class GeneDocument:
 
     def _swap(self, genes: dict[str, Gene | None]) -> None:
         """Put these genes (None: remove) in place of the ones with their IDs."""
+        touched: set[str] = set()
         for gid, g in genes.items():
             old = self.genes.pop(gid, None)
             if old is not None:
                 self.changed.add(old.seqid)
+                touched.add(old.seqid)
                 self.on_seq[old.seqid].pop(gid, None)
                 for t in old.transcripts:
                     self.tx_gene.pop(t.id, None)
@@ -753,9 +760,28 @@ class GeneDocument:
             if g is not None:
                 self.genes[gid] = g
                 self.changed.add(g.seqid)
+                touched.add(g.seqid)
                 self.on_seq.setdefault(g.seqid, {})[gid] = None
                 for t in g.transcripts:
                     self.tx_gene[t.id] = gid
+        self.version += 1
+        self._seq_log.append((self.version, frozenset(touched)))
+        if len(self._seq_log) > self.SEQ_LOG_MAX:
+            del self._seq_log[:-self.SEQ_LOG_MAX]
+
+    SEQ_LOG_MAX = 500
+
+    def seqids_changed_since(self, version: int) -> set[str] | None:
+        """The sequences changed after ``version`` (None: too long ago, all of them)."""
+        if version >= self.version:
+            return set()
+        if not self._seq_log or self._seq_log[0][0] > version + 1:
+            return None
+        out: set[str] = set()
+        for v, seqs in self._seq_log:
+            if v > version:
+                out |= seqs
+        return out
 
     def _edit(self, label: str, gene_ids, change) -> None:
         """Run ``change(work)`` on copies of the genes (``work``: id -> Gene; it may add or
@@ -1589,6 +1615,7 @@ class GeneDocument:
         if path is None or target == self.path:
             self.digest = hashlib.sha1(data).hexdigest()
             self.unsaved = 0
+            self.stamp = _file_stamp(self.path)
             self._log({"kind": "saved", "sha1": self.digest, "time": _now()})
         return target
 
@@ -1657,6 +1684,44 @@ class GeneDocument:
 
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _file_stamp(path: Path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+# The working copies open now, by file: a second view of the same genome (a split
+# side) edits the same document, so an edit or an undo on one side shows on every
+# side, and the edit journal is written once. A document is shared only while its
+# file is as it read or last wrote it (a file changed outside is read again).
+_LIVE_DOCS: "weakref.WeakValueDictionary[str, GeneDocument]" = weakref.WeakValueDictionary()
+
+
+def _doc_key(path: Path) -> str:
+    try:
+        return str(Path(path).resolve())
+    except OSError:
+        return str(Path(path).absolute())
+
+
+def live_document(path: Path):
+    """The open working copy of ``path`` if one is open and the file is unchanged."""
+    doc = _LIVE_DOCS.get(_doc_key(path))
+    if doc is None:
+        return None
+    stamp = getattr(doc, "stamp", None)
+    if stamp is None or stamp != _file_stamp(doc.path):
+        return None
+    return doc
+
+
+def _share_document(doc) -> None:
+    doc.stamp = _file_stamp(doc.path)
+    _LIVE_DOCS[_doc_key(doc.path)] = doc
 
 
 class EditLog:
@@ -2888,8 +2953,13 @@ class GeneEditTrack(gt.Track):
             if progress is not None:
                 progress(status, frac)
 
-        self.doc = GeneDocument(self.path, progress=lambda st, f: say(st, 0.85 * f),
-                                cache=True)
+        doc = live_document(self.path)
+        if doc is None:
+            doc = GeneDocument(self.path, progress=lambda st, f: say(st, 0.85 * f),
+                               cache=True)
+            _share_document(doc)
+        self.doc = doc
+        self._doc_seen = doc.version
         self.warnings = list(self.doc.warnings)
         self.settings["editable"] = True
         self.selected: list[str] = []
@@ -3115,12 +3185,25 @@ class GeneEditTrack(gt.Track):
         """Changes with every edit, so the drawn tiles of this track are redrawn."""
         return self.revision
 
+    def behind(self) -> bool:
+        """The document was changed from another view of it (another side)."""
+        return getattr(self, "_doc_seen", self.doc.version) != self.doc.version
+
+    def catch_up(self) -> bool:
+        """Take in the edits made on another side; True when there were any."""
+        if not self.behind():
+            return False
+        self.sync()
+        return True
+
     def reload(self) -> None:
         """Read the file again (it was changed outside: another git branch, a merge).
         The edit journal no longer fits it and is set aside; git keeps the history."""
         curator, hook = self.doc.curator, self.doc.after_edit
         self.doc = GeneDocument(self.path)
         self.doc.curator, self.doc.after_edit = curator, hook
+        _share_document(self.doc)
+        self._doc_seen = self.doc.version
         self.warnings = list(self.doc.warnings)
         self._chroms = {}
         self.__dict__.pop("_gene_base", None)
@@ -3133,9 +3216,14 @@ class GeneEditTrack(gt.Track):
     def sync(self) -> None:
         """Bring the drawn items up to the document after an edit."""
         self.revision += 1
-        for seqid in self.doc.changed:
+        seen = getattr(self, "_doc_seen", None)
+        missed = self.doc.seqids_changed_since(seen) if seen is not None else set()
+        if missed is None:
+            missed = set(self.doc.seqids())
+        for seqid in set(self.doc.changed) | missed:
             self._rebuild(seqid)
         self.doc.changed = set()
+        self._doc_seen = self.doc.version
         self.selected = [t for t in self.selected if t in self.doc.tx_gene]
         self.genes_sel = [g for g in self.genes_sel if g in self.doc.genes]
         if not self.selected:

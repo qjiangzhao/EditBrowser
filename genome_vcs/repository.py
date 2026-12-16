@@ -176,6 +176,41 @@ def check_file(path: Path) -> str:
     return ""
 
 
+def _swap_in(side: Path, remote: Path) -> None:
+    """``side`` replaces ``remote`` in one step. Windows refuses to replace a file that
+    is open (an SQLite connection of this or another program, a virus scanner): try
+    again for a moment, then copy the rows over through SQLite (one transaction, so
+    still never half written) and drop ``side``."""
+    import sys
+    import time
+
+    for attempt in range(8 if sys.platform == "win32" else 1):
+        try:
+            os.replace(side, remote)
+            return
+        except PermissionError:
+            if sys.platform != "win32":
+                raise
+            if attempt == 0:
+                import gc
+
+                gc.collect()                   # unreferenced connections close now
+            time.sleep(0.05 * (attempt + 1))
+    src = sqlite3.connect(str(side))
+    try:
+        dst = sqlite3.connect(str(remote), timeout=30)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+    try:
+        side.unlink()
+    except OSError:
+        pass
+
+
 def write_whole(remote: Path, work, tries: int = 3) -> None:
     """Change the repository file ``remote`` (in a shared folder) without ever writing
     into it in place: a copy is made on this computer, ``work(copy_path)`` changes the
@@ -208,7 +243,7 @@ def write_whole(remote: Path, work, tries: int = 3) -> None:
                 continue                      # someone wrote meanwhile: again, from theirs
             side = remote.with_name(f".{remote.name}.{os.getpid()}.tmp")
             shutil.copyfile(copy, side)
-            os.replace(side, remote)
+            _swap_in(side, remote)
             return
     raise VCSError("The shared database kept changing while sharing (someone else was "
                    "syncing): try again in a moment.")

@@ -42,6 +42,12 @@ def _no_restart(monkeypatch):
     import editbrowser.app as app_mod
 
     monkeypatch.setattr(app_mod, "restart_app", lambda: False)
+    # closing a tab and replacing an unsaved view ask first: the tests answer for
+    # them (a test of the question patches these itself)
+    import editbrowser.widgets.genome_browser_window as gbw
+
+    monkeypatch.setattr(gbw, "ask_close_tab", lambda *a, **k: "close")
+    monkeypatch.setattr(gbw, "ask_replace_view", lambda *a, **k: "open")
     yield
 
 

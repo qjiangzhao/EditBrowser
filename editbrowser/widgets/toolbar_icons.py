@@ -22,7 +22,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QPushButton, QSizePolicy
 
-GLYPHS = ("select", "fit", "mark", "copy_pos", "image", "dotplot", "done")
+GLYPHS = ("select", "fit", "mark", "copy_pos", "image", "dotplot", "split", "done")
 
 
 def draw_toolbar_glyph(painter: QPainter, glyph: str, rect: QRectF, color: QColor) -> None:
@@ -117,6 +117,12 @@ def draw_toolbar_glyph(painter: QPainter, glyph: str, rect: QRectF, color: QColo
         for x, y in ((4.3, 4.3), (6.4, 6.4), (8.5, 8.5), (10.6, 10.6), (12.0, 12.0),
                      (8.5, 4.3), (10.6, 6.4)):
             painter.drawEllipse(QPointF(x, y), 0.95, 0.95)
+    elif g == "split":
+        # RepeatViewer's split icon: a window with a line across the top and one down
+        # the middle (qian 2026-12-16)
+        painter.drawRoundedRect(QRectF(1, 2, 14, 12), 1.5, 1.5)
+        painter.drawLine(QPointF(8, 2), QPointF(8, 14))
+        painter.drawLine(QPointF(1, 5), QPointF(15, 5))
     elif g == "done":
         # a tick: shown for a moment after Copy position
         tick = QPainterPath()

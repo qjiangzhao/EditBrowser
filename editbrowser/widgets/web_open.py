@@ -1043,7 +1043,14 @@ def _local_path(text: str) -> Path | None:
     if t.lower().startswith("file://"):
         import urllib.parse
 
-        t = urllib.parse.unquote(urllib.parse.urlsplit(t).path)
+        rest = t[7:]
+        if rest.lower().startswith("localhost/"):
+            rest = rest[9:]
+        if re.match(r"^/?[A-Za-z]:[\\/]", rest):
+            # Windows: file:///C:/x or file://C:\x (urlsplit took "C:" for a host)
+            t = urllib.parse.unquote(rest.lstrip("/"))
+        else:
+            t = urllib.parse.unquote(urllib.parse.urlsplit(t).path)
     elif wf.is_url(t) or not (t.startswith(("/", "~")) or re.match(r"^[A-Za-z]:[\\/]", t)):
         return None
     return Path(t).expanduser()

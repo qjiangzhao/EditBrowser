@@ -57,7 +57,7 @@ KIND_COVERAGE = "coverage"       # depth histogram of a BAM / SAM (own track)
 
 COV_BIN = 64                     # bp per bin of the in-memory coverage profile
 BAM_READ_WINDOW = 200_000        # wider than this: coverage only (Display > Reads up to)
-BAM_READ_WINDOW_MAX = 1_000_000  # the most that setting allows (a read is < 1 px past it)
+BAM_READ_WINDOW_MAX = 2_000_000  # the most that setting allows (a read is < 1 px past it)
 VIEW_READ_BUDGET = 1_000_000     # reads in one view at most (Display > Max reads)
 #: below BAM_READ_WINDOW reads show wherever there are few enough of them
 #: (``IndexedBamTrack.VIEW_READ_BUDGET``); before the depth is known, up to this wide

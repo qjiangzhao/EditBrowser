@@ -91,7 +91,7 @@ def test_edit_menu_finds_and_goes_to(qapp, win):
 def test_view_menu_zooms_folds_the_panel_and_holds_display(qapp, win):
     texts = _texts(win.view_menu)
     for want in ("Hide side panel", "Side panel tabs", "Zoom in", "Zoom out", "Back",
-                 "Forward", "Display", "Appearance", "Split into two sides"):
+                 "Forward", "Display", "Appearance", "Split", "Unsplit"):
         assert want in texts, (want, texts)
     assert "Unload tabs hidden for 10 minutes" not in texts      # in Settings now
     c = win.panel.canvas

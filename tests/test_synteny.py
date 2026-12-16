@@ -160,10 +160,15 @@ def _split(qapp, manager, a, b):
     manager.open_path(a)
     win = manager.windows[0]
     win.resize(1600, 1200)
-    win.open_genome_in(b, "side")
+    win.open_genome_in(b, "tab")           # two genome tabs; a in front
+    win.activate(win._tab(0, win._panes[0]))
+    return win
+
+
+def _shown(qapp, win):
     assert _wait(qapp, lambda: all(t.loaded and t.panel.canvas.model is not None
                                    for t in win._visible_tabs()))
-    return win
+    return win._visible_tabs()
 
 
 def test_ribbons_link_the_two_sides(qapp, manager, two_genomes, paf):
@@ -171,8 +176,10 @@ def test_ribbons_link_the_two_sides(qapp, manager, two_genomes, paf):
 
     a, b = two_genomes
     win = _split(qapp, manager, a, b)
-    top, bottom = win._visible_tabs()
     link = win.synteny_from_paf(str(paf), wait=True)
+    top, bottom = _shown(qapp, win)        # the genome in front, the other one below
+    assert top.reference == a and len(win._panes) == 2
+    assert not win._panes[1].tabBar().isVisible()          # one tab row
     assert link is not None and link.ready and win.synteny is link
     assert win.splitter.orientation() == Qt.Orientation.Vertical
     assert win.splitter.widget(1) is link.strip
@@ -198,17 +205,18 @@ def test_ribbons_link_the_two_sides(qapp, manager, two_genomes, paf):
     assert "chr1" in link.strip.describe(link.strip._ribbons[0][1])
     # remembered with the tabs
     assert win._layout()["synteny"]["paf"] == str(paf)
-    # back to one side: no ribbons, side by side again
-    win.unsplit()
-    assert win.synteny is None
+    # ribbons removed: the genome below is a tab of the row again
+    win.remove_synteny()
+    assert win.synteny is None and len(win._panes) == 1
     assert win.splitter.orientation() == Qt.Orientation.Horizontal
+    assert len(win.genome_tabs()) == 2 and win.genome_tabs()[0].reference == a
 
 
 def test_a_gene_is_copied_to_the_other_genome(qapp, manager, two_genomes, paf):
     a, b = two_genomes
     win = _split(qapp, manager, a, b)
-    top, bottom = win._visible_tabs()
     link = win.synteny_from_paf(str(paf), wait=True)
+    top, bottom = _shown(qapp, win)
     tr = gm.Transcript("t1", "+", exons=[(1100, 1200), (2100, 2200)])
     gene = gm.Gene("gA1", "chr1", attrs={"Name": "GeneA1"}, transcripts=[tr])
     # no edit track on the other genome yet: nothing copied (it says how)
@@ -230,6 +238,7 @@ def test_the_ribbon_strip_notes_genomes_not_in_front(qapp, manager, two_genomes,
     a, b = two_genomes
     win = _split(qapp, manager, a, b)
     link = win.synteny_from_paf(str(paf), wait=True)
+    _shown(qapp, win)
     c = tmp_path / "GenomeC.fa"
     c.write_text(">chr1\n" + "ACGT" * 100 + "\n")
     win.open_genome_in(c, "tab")           # on the side in front, over one of the two
