@@ -37,6 +37,14 @@ def _check() -> int:
 
 
 if __name__ == "__main__":
+    import os
+
+    if os.environ.get("EDITBROWSER_ASKPASS_ADDR"):
+        # started by ssh to ask a password or code (sftp:// files): pass the
+        # question to the running app and print its answer (sftp_askpass.py)
+        from editbrowser.backends.sftp_askpass import main as askpass
+
+        sys.exit(askpass(sys.argv))
     # BAM coverage runs in worker processes ("spawn"): in a packed app each worker
     # starts this program again, and freeze_support turns it into the worker
     multiprocessing.freeze_support()

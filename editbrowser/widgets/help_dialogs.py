@@ -1428,6 +1428,14 @@ MANUAL = [
         ("Where is the web cache and can I clear it?",
          "Cache… in Open genome from the web shows its size and sets the limit (20 "
          "GB at first). Clear removes the pieces; they are fetched again when needed."),
+        ("How do I open files on a server or cluster?",
+         "In Open genome from the web… or Add tracks from the web…, Server files… "
+         "lists the folders on a server you reach with ssh (a Host in your "
+         "~/.ssh/config, or user@server); or type an address such as "
+         "sftp://myserver/~/data/sample.bam. Your ssh keys and settings are used; "
+         "a password or code is asked in a window and never saved. Only the parts "
+         "you look at are read, so keep the index (.bai, .tbi, .fai) beside the "
+         "file. The files are read only."),
         ("Can IGV open my session?",
          "Yes. A session with a genome on this computer is saved as an IGV session. "
          "IGV sessions (.xml) and UCSC session files open here too."),

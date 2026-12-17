@@ -69,7 +69,7 @@ _INDEXES = {
     "vcf": ((".tbi", ".csi"), False),
     "tabix": ((".tbi", ".csi"), False),      # bgzipped GFF / GTF / BED
 }
-_URL_RE = re.compile(r"^(https?|ftp):[/\\]+", re.I)   # \: a Path on Windows
+_URL_RE = re.compile(r"^(https?|ftp|sftp):[/\\]+", re.I)   # \: a Path on Windows
 
 
 class WebError(OSError):
@@ -181,8 +181,18 @@ class WebNotReady(OSError):
 # --------------------------------------------------------------------------- addresses
 
 
+def _sftp(url: str):
+    """The sftp module when ``url`` is a file on a server over ssh (sftp://), else
+    None: those addresses are read by ``sftp_files`` with the same answers."""
+    if not url[:5].lower() == "sftp:":
+        return None
+    from editbrowser.backends import sftp_files
+
+    return sftp_files
+
+
 def is_url(text) -> bool:
-    """True for an http(s) / ftp address (also one that went through ``Path``, which
+    """True for an http(s) / ftp / sftp address (also one that went through ``Path``, which
     folds ``https://`` to ``https:/``)."""
     return bool(_URL_RE.match(str(text).strip()))
 
@@ -631,6 +641,8 @@ def probe(url: str) -> dict:
     """Size, ETag, Last-Modified and whether the server sends pieces of ``url``
     (one request for its first byte)."""
     url = as_url(url)
+    if _sftp(url):
+        return _sftp(url).probe(url)
     if url.lower().startswith("ftp:"):
         return {"size": None, "ranges": False, "etag": "", "modified": "", "url": url}
     resp, final = _request(url, {"Range": "bytes=0-0"})
@@ -723,6 +735,8 @@ def take_change_note(path: Path) -> str:
 def get_range(url: str, start: int, end: int, size: int | None = None) -> bytes:
     """Bytes [start, end) of ``url``. With ``size``, a file of another size (the
     server's copy changed, or UCSC and its S3 copy differ) is an error."""
+    if _sftp(as_url(url)):
+        return _sftp(as_url(url)).get_range(as_url(url), start, end, size)
     resp, final = _request(url, {"Range": f"bytes={start}-{end - 1}"})
     if resp.status == 206 and size is not None:
         m = re.search(r"/(\d+)\s*$", resp.getheader("Content-Range") or "")
@@ -748,7 +762,9 @@ def get_range(url: str, start: int, end: int, size: int | None = None) -> bytes:
 def fetch_text(url: str, limit: int = 32 * 1024 ** 2) -> str:
     """A small text file (hub.txt, trackDb.txt…), whole."""
     url = as_url(url)
-    if url.lower().startswith("ftp:"):
+    if _sftp(url):
+        data = _sftp(url).read_whole(url, limit)
+    elif url.lower().startswith("ftp:"):
         try:
             with urllib.request.urlopen(url, timeout=TIMEOUT,  # noqa: S310
                                         context=_ssl_context()) as fh:
@@ -795,7 +811,10 @@ def download(url: str, dest: Path, *, progress: Callable[[int, int], None] | Non
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    if url.lower().startswith("ftp:"):
+    if _sftp(url):
+        fh, total = _sftp(url).open_stream(url)
+        close = fh.close
+    elif url.lower().startswith("ftp:"):
         try:
             fh = urllib.request.urlopen(url, timeout=TIMEOUT,  # noqa: S310
                                         context=_ssl_context())

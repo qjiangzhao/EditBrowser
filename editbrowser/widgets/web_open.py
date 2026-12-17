@@ -66,9 +66,10 @@ GENOME = "genome"
 TRACKS = "tracks"
 GENOME_KEY = "web/recent_genome_addresses"
 PLACEHOLDER = {
-    GENOME: "Paste a web address (https://…), GenArk accession, UCSC link or file path",
+    GENOME: ("Paste a web address (https://… or sftp://server/…), GenArk accession, "
+             "UCSC link or file path"),
     TRACKS: ("Paste track addresses, one a line: BAM, bigWig, VCF, GFF, BED, bigBed, "
-             "a hub.txt or a UCSC link"),
+             "a hub.txt, a UCSC link or sftp://server/path"),
 }
 
 
@@ -104,7 +105,7 @@ def addresses_in(text: str) -> list[str]:
     """Web addresses (and GenArk accessions) in pasted or dropped text, in order."""
     out = []
     # spaces, quotes, angle brackets; and a comma right before another address
-    for raw in re.split(r"[\s<>\"']+|,(?=\s*(?:https?|ftp)://)", text or ""):
+    for raw in re.split(r"[\s<>\"']+|,(?=\s*(?:https?|s?ftp)://)", text or ""):
         t = raw.strip().rstrip(",;")
         if wf.is_url(t) or re.fullmatch(r"GC[AF]_\d{9}\.\d+", t):
             out.append(t)
@@ -588,6 +589,11 @@ class OpenFromWebDialog(Dialog):
                                  "bigBed and indexed GFF or BED files are read in pieces; "
                                  "other files are downloaded once.")
         self.button("Cache…", lambda: WebCacheDialog(self).exec(), left=True)
+        # files on a server over ssh, picked from a list (sftp_login.py)
+        from editbrowser.widgets import sftp_login
+
+        srv = self.button("Server files…", lambda: sftp_login.pick_into(self), left=True)
+        srv.setToolTip("Pick files on a server you reach with ssh (sftp://)")
         self.button("Cancel", self.reject)
         self.open_btn = self.button("Open" if mode == GENOME else "Add", self.accept,
                                     default=True)
@@ -1033,7 +1039,9 @@ GENOME_EXAMPLES = (
     "UCSC Genome Browser link (opens at its place)\n"
     "    https://genome.ucsc.edu/cgi-bin/hgTracks?db=hg38&position=chr17:7661779-7687538\n"
     "File on this computer (opens as File › Open genome… does)\n"
-    "    ~/genomes/my_genome.fa"
+    "    ~/genomes/my_genome.fa\n"
+    "File on a server you reach with ssh (a Host in ~/.ssh/config works)\n"
+    "    sftp://myserver/~/genomes/my_genome.fa"
 )
 
 
@@ -1418,7 +1426,7 @@ def _web_urls(mime) -> list[str]:
     out = []
     if mime.hasUrls():
         out = [u.toString() for u in mime.urls() if not u.isLocalFile()
-               and u.scheme().lower() in ("http", "https", "ftp")]
+               and u.scheme().lower() in ("http", "https", "ftp", "sftp")]
     if not out and mime.hasText():
         out = addresses_in(mime.text())
     return out
@@ -1570,6 +1578,10 @@ def install(app) -> None:
         _events = _WebEvents(app)
         app.installEventFilter(_events)
         app.aboutToQuit.connect(wf.flush_all)
+        # files on a server over ssh: ssh's questions in the app's own window
+        from editbrowser.widgets import sftp_login
+
+        sftp_login.install(app)
 
 
 def add_file_menu_action(win, menu, shortcut: bool = True):
