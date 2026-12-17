@@ -410,6 +410,7 @@ def test_folder_list_has_the_folders_above_places_and_recent(qapp, server, monke
         sl._places.clear()
 
 
+@needs_server
 def test_bookmark_a_server_folder(qapp, server, monkeypatch):
     """qian 2026-12-17: bookmark a folder on a server; bookmarks head the Folder
     list. No List button (picking or Enter lists)."""
@@ -561,3 +562,44 @@ def test_tracks_tab_offers_to_link_a_local_genome(qapp, tmp_path, monkeypatch):
     finally:
         d.close()
         win.deleteLater()
+
+
+@needs_server
+def test_reopening_uses_the_cache_without_signing_in(server, monkeypatch):
+    """qian 2026-12-17: a sign-in window at app start because a session held a
+    server file. Kept files open from the cache with no connection; the server is
+    asked only when a piece not kept is read."""
+    root, base = server
+    blob = os.urandom(wf.HEADER_BYTES + 12 * wf.BLOCK + 123)
+    (root / "big.bin").write_bytes(blob)
+    url = f"{base}/big.bin"
+    m = wf.open_mirror(url, "bigwig")
+    assert m.read(0, 100) == blob[:100]
+    sf.close_all()                           # the app was quit
+    with wf._MIRRORS_LOCK:                   # noqa: SLF001
+        wf._MIRRORS.clear()                  # noqa: SLF001
+    calls = []
+    real_run = sf._run                       # noqa: SLF001
+
+    def counting(u, fn):
+        calls.append(u)
+        return real_run(u, fn)
+
+    monkeypatch.setattr(sf, "_run", counting)
+    m2 = wf.open_mirror(url, "bigwig")       # reopen: nothing asked
+    assert calls == []
+    assert m2.read(0, 100) == blob[:100]     # kept: still nothing asked
+    assert calls == []
+    mid = wf.HEADER_BYTES + 5 * wf.BLOCK
+    assert m2.read(mid, 50, wait=True) == blob[mid:mid + 50]   # not kept: now it connects
+    assert calls
+    # a file changed on the server is noticed at that first read
+    sf.close_all()
+    with wf._MIRRORS_LOCK:                   # noqa: SLF001
+        wf._MIRRORS.clear()                  # noqa: SLF001
+    (root / "big.bin").write_bytes(os.urandom(len(blob) + 10))
+    m3 = wf.open_mirror(url, "bigwig")
+    gap = next(k for k in range(m3.size // wf.BLOCK) if not m3._has(k))  # noqa: SLF001
+    with pytest.raises(wf.WebError) as err:
+        m3.read(gap * wf.BLOCK + 5, 4, wait=True)
+    assert err.value.kind == "changed"
