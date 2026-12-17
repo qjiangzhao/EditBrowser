@@ -1,6 +1,5 @@
-# Runs the test suite on Linux and Windows at every push, and on macOS when started by
-# hand (Actions tab > Tests > Run workflow): macOS minutes count 10x against the free
-# 2,000 a month, and the Mac is tested on your own machine anyway.
+# Runs the test suite on Linux, Windows and macOS at every push (the repository is
+# public, so Actions minutes are free on all three).
 name: Tests
 
 on:
@@ -8,11 +7,6 @@ on:
     branches: ["**"]     # not for version tags: Package builds those
   pull_request:
   workflow_dispatch:
-    inputs:
-      mac:
-        description: "Also test on macOS"
-        type: boolean
-        default: true
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -24,9 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.mac
-                && '["ubuntu-latest", "windows-latest", "macos-latest"]'
-                || '["ubuntu-latest", "windows-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
