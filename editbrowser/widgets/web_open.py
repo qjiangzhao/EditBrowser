@@ -66,10 +66,9 @@ GENOME = "genome"
 TRACKS = "tracks"
 GENOME_KEY = "web/recent_genome_addresses"
 PLACEHOLDER = {
-    GENOME: ("Paste a web address (https://… or sftp://server/…), GenArk accession, "
-             "UCSC link or file path"),
+    GENOME: "Paste a web address (https://…), GenArk accession, UCSC link or file path",
     TRACKS: ("Paste track addresses, one a line: BAM, bigWig, VCF, GFF, BED, bigBed, "
-             "a hub.txt, a UCSC link or sftp://server/path"),
+             "a hub.txt or a UCSC link"),
 }
 
 
@@ -235,7 +234,7 @@ def _hub_genome_choice(hub: th.Hub, db: str, current: str) -> th.HubGenome:
 
 
 USE_TRACKS = "This is a track file: add it with Tracks › Add tracks from the web…."
-USE_GENOME = "This is a genome: open it with File › Open genome from the web…."
+USE_GENOME = "This is a genome: open it with File › Open from the web…."
 
 
 def _address_and_name(line: str) -> tuple[str, str]:
@@ -331,8 +330,8 @@ def resolve(lines: list[str], current_genome: str, progress, cancel,
                 if mode == TRACKS:
                     if not hubs:
                         plan.notes.append(f"{line}\nThis link has no track hub (hubUrl=). "
-                                          "To open its genome, use File › Open genome "
-                                          "from the web….")
+                                          "To open its genome, use File › Open from "
+                                          "the web….")
                     continue
                 assembly = any(g.assembly_hub for _h, g in hubs)
                 if not assembly and link.db:
@@ -398,7 +397,7 @@ def open_ucsc_session_file(parent: QWidget | None, path) -> None:
                       lambda plan, err: _after_resolve(win or parent, plan, err))
 
 
-USE_SESSION = "This is a UCSC session: open it with File › Open genome from the web…."
+USE_SESSION = "This is a UCSC session: open it with File › Open from the web…."
 SKIPPED_NOTE = ("These tracks of the UCSC session could not come over (they are kept "
                 "only in UCSC's own database, or are not data files):")
 
@@ -487,14 +486,235 @@ def _add_ucsc_session(plan: Plan, parts, name: str, line: str, mode: str,
 # --------------------------------------------------------------------------- windows
 
 
-class OpenFromWebDialog(Dialog):
-    """The address(es) to open, and the recent ones. ``mode`` GENOME: one genome;
-    TRACKS: track files and hubs for the genome in front."""
+class _LinkCard(QWidget):
+    """The side panel's link card (Online tracks) for Open from the web: the
+    genome file, "On this computer, not linked", a line on why, and Link to an
+    online genome… (web_open.link_genome). Hidden for a web genome or a linked
+    one."""
 
-    def __init__(self, parent: QWidget | None, text: str = "", mode: str = TRACKS) -> None:
-        self.mode = mode
+    changed = Signal()
+
+    def __init__(self, dlg) -> None:
+        from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout
+
+        from editbrowser.widgets.genome_navigator import rail_button_qss
+
+        super().__init__(dlg)
+        self.dlg = dlg
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        frame = QFrame(self)
+        frame.setObjectName("onlineLinkCard")
+        pal = self.palette()
+        win = pal.color(pal.ColorRole.Window)
+        dark = win.lightness() < 128
+        fill = win.lighter(118 if dark else 104).name()
+        edge = (win.lighter(150) if dark else win.darker(115)).name()
+        frame.setStyleSheet(
+            f"QFrame#onlineLinkCard {{ background: {fill}; border: 1px solid {edge};"
+            " border-radius: 8px; }"
+            "QFrame#onlineLinkCard QLabel { background: transparent; border: none; }")
+        card = QVBoxLayout(frame)
+        card.setContentsMargins(10, 8, 10, 9)
+        card.setSpacing(3)
+        self.name = QLabel("", frame)
+        f = self.name.font()
+        f.setBold(True)
+        self.name.setFont(f)
+        card.addWidget(self.name)
+        self.state = QLabel("On this computer, not linked", frame)
+        self.state.setStyleSheet("color: palette(placeholder-text);")
+        card.addWidget(self.state)
+        self.text = QLabel("Link it to the same genome online to add UCSC tracks for "
+                           "it.", frame)
+        self.text.setWordWrap(True)
+        self.text.setStyleSheet("color: palette(placeholder-text);")
+        card.addWidget(self.text)
+        card.addSpacing(4)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        self.btn = QPushButton("Link to an online genome…", frame)
+        self.btn.setObjectName("railButton")
+        self.btn.setStyleSheet(rail_button_qss("railButton", "QPushButton"))
+        self.btn.setFixedHeight(24)
+        self.btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn.setToolTip("Pick the genome online (UCSC, GenArk) that this file is; "
+                            "its sequence names and lengths are checked")
+        self.btn.clicked.connect(self._link)
+        row.addWidget(self.btn)
+        row.addStretch(1)
+        card.addLayout(row)
+        lay.addWidget(frame)
+        self.hide()
+
+    def _panel(self):
+        win = _window_of(self.dlg.parent())
+        return win, getattr(win, "panel", None)
+
+    def reference(self) -> str:
+        """The genome file on this computer, "" for a web genome or none."""
+        win, panel = self._panel()
+        if panel is None or genome_web_url(win):
+            return ""
+        sess = getattr(panel, "_session", None) or {}
+        return str(sess.get("reference") or "")
+
+    def refresh(self) -> None:
+        from editbrowser.backends import genome_links as gl
+
+        ref = self.reference()
+        show = bool(ref) and not gl.key_for(ref)
+        if show:
+            self.name.setText(Path(ref).name)
+            self.name.setToolTip(ref)
+        self.setVisible(show)
+
+    def _link(self) -> None:
+        try:
+            _win, panel = self._panel()
+            if panel is not None:
+                link_genome(panel)
+            self.changed.emit()
+        except Exception:  # noqa: BLE001 - a Qt slot must not raise
+            log.exception("Link card")
+
+
+def _refit_window(w: QWidget) -> None:
+    try:
+        win = w.window()
+        if win.isVisible():
+            (getattr(win, "_refit", None) or getattr(win, "fit", win.adjustSize))()
+    except RuntimeError:                     # deleted meanwhile
+        pass
+
+
+def _tiles_scroll(tiles, parent) -> QWidget:
+    """The Common genomes cards, at most ``tiles.MAX_ROWS`` lines high; more lines
+    scroll (qian 2026-12-17)."""
+    from PySide6.QtWidgets import QFrame, QScrollArea
+
+    area = QScrollArea(parent)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidgetResizable(True)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    area.setStyleSheet("QScrollArea { background: transparent; }")
+    area.setWidget(tiles)
+    area.viewport().setAutoFillBackground(False)
+    tiles.setAutoFillBackground(False)
+
+    def fit() -> None:
+        try:
+            h = tiles.height_for_rows(tiles.MAX_ROWS)
+            area.setFixedHeight(h)
+            bar = area.verticalScrollBar().sizeHint().width()
+            extra = bar if tiles.lines() > tiles.MAX_ROWS else 0
+            area.setMinimumWidth(tiles.minimumWidth() + extra)
+        except RuntimeError:                 # deleted meanwhile
+            pass
+
+    def refit() -> None:
+        # new cards are shown on the next turn of the event loop (Qt shows a
+        # widget added to a layout later), so measure again then; measured at
+        # once they count as hidden and the area shrank to a sliver (qian
+        # 2026-12-17, after adding a card)
+        fit()
+        QTimer.singleShot(0, fit)
+        QTimer.singleShot(0, lambda: _refit_window(area))
+
+    tiles.reloaded.connect(refit)
+    fit()
+    return area
+
+
+class OpenFromWebDialog(Dialog):
+    """One window, two tabs (qian 2026-12-17): Genome (one genome) and Tracks (track
+    files and hubs for the genome in front). Each tab has a Public part and a
+    Private part (your own server, sftp_login.add_server_section). ``mode`` is the
+    tab in front; the per-tab boxes (``edit``, ``recent``, ``tiles``…) are those of
+    the tab in front."""
+
+    def __init__(self, parent: QWidget | None, text: str = "", mode: str = TRACKS,
+                 genome_open: bool = True) -> None:
+        from PySide6.QtWidgets import QStackedWidget, QVBoxLayout
+
+        from editbrowser.widgets import rail_style as rs
+        from editbrowser.widgets import sftp_login
+
+        super().__init__(parent, "Open from the web", width=620)
+        self.genome_open = genome_open
+        self.pages: dict[str, dict] = {}
+        self.tabs = rs.Segmented(["Genome", "Tracks"], self)
+        self.tabs.setFixedWidth(220)
+        trow = QHBoxLayout()
+        trow.setContentsMargins(0, 0, 0, 4)
+        trow.addWidget(self.tabs)
+        trow.addStretch(1)
+        self.body.addLayout(trow)
+        self.stack = QStackedWidget(self)
+        self.body.addWidget(self.stack, 1)
+        outer = self.body
+        for m in (GENOME, TRACKS):
+            page = QWidget(self.stack)
+            lay = QVBoxLayout(page)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.setSpacing(outer.spacing())
+            self.body = lay                   # the builders add to this tab
+            self.mode = m
+            for k in ("edit", "recent", "recent_btn", "tiles", "common", "picked",
+                      "finder", "server_combo", "_addr_at"):
+                if hasattr(self, k):
+                    delattr(self, k)
+            self._build(m, text if m == mode else "")
+            sftp_login.add_server_section(self)
+            lay.addStretch(1)
+            self.pages[m] = {k: getattr(self, k) for k in
+                             ("edit", "recent", "recent_btn", "tiles", "server_combo")
+                             if hasattr(self, k)}
+            self.pages[m]["page"] = page
+            self.stack.addWidget(page)
+        self.body = outer
+        self.common = None
+        self.picked = None
+        self.finder = None
+        self.no_genome = self.hint("Open a genome first (Genome tab), then add tracks "
+                                   "to it.")
+        self.button("Cache…", lambda: WebCacheDialog(self).exec(), left=True)
+        self.button("Cancel", self.reject)
+        self.open_btn = self.button("Open", self.accept, default=True)
+        self.tabs.changed.connect(lambda i: self.set_mode((GENOME, TRACKS)[i]))
+        self.set_mode(mode)
+
+    def set_mode(self, mode: str) -> None:
+        """Bring the tab of ``mode`` to the front."""
+        from PySide6.QtWidgets import QSizePolicy
+
+        try:
+            self.mode = mode
+            for m, page in self.pages.items():
+                pol = QSizePolicy.Policy.Preferred if m == mode else QSizePolicy.Policy.Ignored
+                page["page"].setSizePolicy(pol, pol)
+                for k, w in page.items():
+                    if m == mode and k != "page":
+                        setattr(self, k, w)
+            self.stack.setCurrentWidget(self.pages[mode]["page"])
+            self.tabs.set_current(0 if mode == GENOME else 1)
+            self.open_btn.setText("Open" if mode == GENOME else "Add")
+            blocked = mode == TRACKS and not self.genome_open
+            self.open_btn.setEnabled(not blocked)
+            self.no_genome.setVisible(blocked)
+            self.edit.setFocus()
+            lay = self.layout()
+            if lay is not None:
+                lay.invalidate()
+                lay.activate()
+            if self.isVisible():
+                self._refit()
+        except Exception:  # noqa: BLE001 - a Qt slot must not raise
+            log.exception("Open from the web tab")
+
+    def _build(self, mode: str, text: str) -> None:
         if mode == GENOME:
-            super().__init__(parent, "Open genome from the web", width=620)
             self.edit = QLineEdit(self)
             self.edit.setPlaceholderText(PLACEHOLDER[GENOME])
             self.edit.setClearButtonEnabled(True)
@@ -531,15 +751,41 @@ class OpenFromWebDialog(Dialog):
                 row.addStretch(1)
                 self.body.insertLayout(i, row)
             self.tiles.chosen.connect(self._choose_common)
-            self.body.addWidget(self.tiles)
+            self.body.addWidget(_tiles_scroll(self.tiles, self))
             brow = QHBoxLayout()
             brow.setContentsMargins(0, 2, 0, 0)
             brow.addWidget(browse)
             brow.addStretch(1)
             self.body.addLayout(brow)
-            self.heading("Or an address")
+            # the address box serves the web and your server alike, so it sits
+            # below both parts (qian 2026-12-17); add_server_section puts Private
+            # in at _addr_at
+            self._addr_at = self.body.count()
+            self.heading("Address (web or your server)")
         else:
-            super().__init__(parent, "Add tracks from the web", width=560)
+            # Public: UCSC's tracks for this genome, as Browse all genomes… on the
+            # Genome tab
+            from editbrowser.widgets.dialogs import footer_button
+
+            online = footer_button("Browse online tracks…", self, getattr(self, "c", None))
+            online.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
+            online.setToolTip("UCSC's tracks for the genome in front (Tracks › Browse "
+                              "online tracks…)")
+            online.clicked.connect(self._browse_tracks)
+            self.online_btn = online
+            brow = QHBoxLayout()
+            brow.setContentsMargins(0, 0, 0, 0)
+            brow.addWidget(online)
+            brow.addStretch(1)
+            # a genome file not linked to its assembly online: the link card of the
+            # side panel's Online tracks instead (qian 2026-12-17)
+            self.link_card = _LinkCard(self)
+            self.body.addWidget(self.link_card)
+            self.body.addLayout(brow)
+            self.link_card.changed.connect(self._show_online_part)
+            self._show_online_part()
+            self._addr_at = self.body.count()
+            self.heading("Addresses (web or your server)")
             self.edit = QPlainTextEdit(self)
             self.edit.setPlaceholderText(PLACEHOLDER[TRACKS])
             self.edit.setMinimumHeight(110)
@@ -550,7 +796,7 @@ class OpenFromWebDialog(Dialog):
             # hidden until asked for (qian 2026-12-10): a grey button shows the list
             from editbrowser.widgets.genome_navigator import rail_button_qss
 
-            self.recent_btn = QPushButton(f"Show recent ({len(recent)})", self)
+            self.recent_btn = QPushButton(f"Recent ({len(recent)})", self)
             self.recent_btn.setObjectName("recentBtn")
             self.recent_btn.setStyleSheet(rail_button_qss("recentBtn", "QPushButton"))
             self.recent_btn.setFixedHeight(24)
@@ -581,22 +827,63 @@ class OpenFromWebDialog(Dialog):
         if mode == GENOME:
             # the placeholder says what to paste; the detail is a hover card (qian
             # 2026-12-11: little text)
-            self.edit.setToolTip(GENOME_EXAMPLES)
+            examples = GENOME_EXAMPLES
         else:
-            self.edit.setToolTip("Track files, track hubs (hub.txt) and UCSC links with "
-                                 "hubUrl=.\n\nPaste several addresses to add them together; one that "
-                                 "fails does not stop the others.\nBAM, bigWig, VCF, "
-                                 "bigBed and indexed GFF or BED files are read in pieces; "
-                                 "other files are downloaded once.")
-        self.button("Cache…", lambda: WebCacheDialog(self).exec(), left=True)
-        # files on a server over ssh, picked from a list (sftp_login.py)
-        from editbrowser.widgets import sftp_login
+            examples = ("Track files, track hubs (hub.txt) and UCSC links with "
+                        "hubUrl=.\n\nPaste several addresses to add them together; one "
+                        "that fails does not stop the others.\nBAM, bigWig, VCF, "
+                        "bigBed and indexed GFF or BED files are read in pieces; "
+                        "other files are downloaded once.")
+        # rounded like the app's other fields (qian 2026-12-17: "not modern")
+        from editbrowser.widgets import rail_style as rs
 
-        srv = self.button("Server files…", lambda: sftp_login.pick_into(self), left=True)
-        srv.setToolTip("Pick files on a server you reach with ssh (sftp://)")
-        self.button("Cancel", self.reject)
-        self.open_btn = self.button("Open" if mode == GENOME else "Add", self.accept,
-                                    default=True)
+        self.edit.setObjectName("addressBox")
+        kind = "QLineEdit" if mode == GENOME else "QPlainTextEdit"
+        pad = "0px 8px" if mode == GENOME else "4px 4px"
+        self.edit.setStyleSheet(
+            f"{kind}#addressBox {{ border: 1px solid palette(mid); border-radius: 6px;"
+            f" padding: {pad}; background: palette(base); }}"
+            f"{kind}#addressBox:focus {{ border-color: {rs.ACCENT}; }}")
+        if mode == GENOME:
+            # as tall as the server drop-down and the buttons (qian 2026-12-17)
+            self.edit.setFixedHeight(24)
+        # hover: the whole address once one is in, the examples while empty (qian
+        # 2026-12-17)
+        edit = self.edit
+
+        def tip(_t=None, edit=edit, examples=examples) -> None:
+            try:
+                text = (edit.text() if isinstance(edit, QLineEdit)
+                        else edit.toPlainText()).strip()
+                edit.setToolTip(text or examples)
+            except RuntimeError:             # deleted meanwhile
+                pass
+
+        edit.textChanged.connect(tip)
+        tip()
+
+    def _show_online_part(self) -> None:
+        """Tracks tab, Public: the link card while the genome file is not linked,
+        else Browse online tracks…."""
+        try:
+            card = getattr(self, "link_card", None)
+            if card is None:
+                return
+            card.refresh()
+            self.online_btn.setVisible(card.isHidden())
+            if self.isVisible():
+                self._refit()
+        except Exception:  # noqa: BLE001 - a Qt slot must not raise
+            log.exception("Link card")
+
+    def _browse_tracks(self) -> None:
+        """Close this window and open Browse online tracks."""
+        try:
+            win = _window_of(self.parent())
+            self.reject()
+            QTimer.singleShot(0, lambda: available_tracks(win))
+        except Exception:  # noqa: BLE001 - a Qt slot must not raise
+            log.exception("Browse online tracks")
 
     def _choose_common(self, genome) -> None:
         self.common = genome
@@ -644,16 +931,27 @@ class OpenFromWebDialog(Dialog):
             show = self.recent.isHidden()
             self.recent.setVisible(show)
             n = self.recent.count()
-            self.recent_btn.setText("Hide recent" if show else f"Show recent ({n})")
+            self.recent_btn.setText("Hide recent" if show else f"Recent ({n})")
             if not show:
                 self.recent.clearSelection()     # hidden ones are not added
-            lay = self.layout()
-            if lay is not None:
-                lay.invalidate()
-                lay.activate()
-            self.fit()
+            self._refit()
         except Exception:  # noqa: BLE001 - a Qt slot must not raise
             log.exception("Recent addresses")
+
+    def _refit(self) -> None:
+        """The height of what the tab in front shows: the page's own layout first,
+        else a hidden list kept the window tall (qian 2026-12-17)."""
+        page = self.pages.get(self.mode, {}).get("page") if hasattr(self, "pages") else None
+        if page is not None and page.layout() is not None:
+            page.layout().invalidate()
+            page.layout().activate()
+            page.updateGeometry()
+        self.stack.updateGeometry()
+        lay = self.layout()
+        if lay is not None:
+            lay.invalidate()
+            lay.activate()
+        self.fit()
 
     def _add_recent(self, item: QListWidgetItem) -> None:
         if self.mode == GENOME:
@@ -969,19 +1267,30 @@ def guess_mode(win, text: str) -> str:
     return TRACKS
 
 
+LAST_TAB_KEY = "web/last_tab"          # the tab the window was closed on
+
+
 def open_from_web(parent: QWidget | None, text: str = "", mode: str | None = None) -> None:
     """The window for ``mode`` (GENOME or TRACKS; None: guessed from ``text``), then
     everything it asks for."""
     try:
         win = _window_of(parent)
+        if mode is None and not addresses_in(text):
+            # the top bar's globe: Genome at first, then the tab it was closed on
+            # (qian 2026-12-17)
+            mode = str(QSettings().value(LAST_TAB_KEY, GENOME) or GENOME)
+            if mode not in (GENOME, TRACKS):
+                mode = GENOME
         mode = mode or guess_mode(win, text)
-        if mode == TRACKS and not _current_genome_name(win):
-            QMessageBox.information(win or parent, _title(TRACKS),
-                                    "Open a genome first, then add tracks to it.")
+        has_genome = bool(_current_genome_name(win))
+        if mode == TRACKS and not has_genome:
+            mode = GENOME                    # the Tracks tab tells why it is grey
+        dlg = OpenFromWebDialog(win or parent, text, mode, genome_open=has_genome)
+        ok = dlg.exec() == Dialog.DialogCode.Accepted
+        QSettings().setValue(LAST_TAB_KEY, dlg.mode)
+        if not ok:
             return
-        dlg = OpenFromWebDialog(win or parent, text, mode)
-        if dlg.exec() != Dialog.DialogCode.Accepted:
-            return
+        mode = dlg.mode                       # the tab in front
         entry = getattr(dlg, "picked", None)
         if entry is not None:                     # found under All genomes
             open_found(win or parent, entry)
@@ -1585,21 +1894,16 @@ def install(app) -> None:
 
 
 def add_file_menu_action(win, menu, shortcut: bool = True):
-    """File › Open genome from the web… and Add tracks from the web… (after Open
-    genome…; qian 2026-12-08: two windows, not one)."""
-    act = menu.addAction("Open genome from the web…", lambda: open_genome_from_web(win))
-    act.setToolTip("A FASTA or 2bit file, an assembly hub, a GenArk accession or a UCSC "
-                   "link, by web address")
-    second = menu.addAction("Add tracks from the web…", lambda: add_tracks_from_web(win))
-    second.setToolTip("Track files, track hubs or UCSC links with hubs, by web address, "
-                      "for the genome in front")
-    second.setEnabled(bool(_current_genome_name(win)))
+    """File › Open from the web… (one item for the one window with Genome and Tracks
+    tabs; qian 2026-12-17 "combine those two"): opens on the tab it was closed on."""
+    act = menu.addAction("Open from the web…", lambda: open_from_web(win, "", None))
+    act.setToolTip("A genome or tracks by web address, or files on your own server "
+                   "(ssh)")
     third = menu.addAction("Browse online genomes…", lambda: available_genomes(win))
     third.setToolTip("Every genome of the UCSC Genome Browser and its GenArk "
                      "collection, by group, with favourites")
     if shortcut:
         act.setShortcut(QKeySequence("Ctrl+Shift+O"))
-        second.setShortcut(QKeySequence("Ctrl+Alt+O"))
     return act
 
 

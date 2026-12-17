@@ -225,7 +225,8 @@ def session_reference(session: Path) -> Path | None:
 
 # files that are never a genome, though an older version let one be opened as one
 _NOT_GENOMES = (".npz", ".bam", ".bai", ".bw", ".bigwig", ".bb", ".bigbed", ".vcf",
-                ".vcf.gz", ".gff", ".gff3", ".gtf", ".bed", ".rvgb", ".rvmap", ".xml")
+                ".vcf.gz", ".gff", ".gff3", ".gtf", ".bed", ".rvgb", ".rvmap", ".xml",
+                ".ebgb", ".ebsession", ".jbrowse", ".json")
 
 
 def is_working_session(path: Path) -> bool:
@@ -237,7 +238,8 @@ def is_working_session(path: Path) -> bool:
     from editbrowser.backends import genome_tracks as gt
 
     name = Path(path).name
-    if re.fullmatch(r".+_browser(_\d+)?" + re.escape(gt.SESSION_SUFFIX), name):
+    if re.fullmatch(r".+_browser(_\d+)?(" + "|".join(re.escape(s) for s in gt.SESSION_SUFFIXES)
+                    + ")", name):
         return True
     # an online session an earlier version made by itself on opening a web genome
     from editbrowser.backends import web_sessions as wsx
@@ -2051,7 +2053,7 @@ class GenomeBrowserWindow(QMainWindow):
         if tab.mirror:
             tip += "\nA second view of this genome: its own place and zoom, the same " \
                    "gene edits (tracks and place are not saved to the session)"
-        if tab.session.name != tab.reference.name + "_browser.rvgb":
+        if not is_working_session(tab.session):
             tip += f"\nsession: {tab.session.name}"
         if tab.asleep and tab.hidden_since is not None:
             tip += "\n(unloaded to free memory — loads again when shown)"
@@ -3171,14 +3173,13 @@ class GenomeBrowserWindow(QMainWindow):
 
     # ---------------------------------------------------------------- sessions
 
-    _SESSION_FILTER = "Session (*.rvgb *.xml *.txt);;All files (*)"
-    # local sessions are written in IGV's format whatever the name; .xml is what IGV
-    # itself names them (an online session, genome from the web, stays .rvgb)
-    _SAVE_FILTER = "IGV session (*.xml);;EditBrowser session (*.rvgb)"
+    # opens EditBrowser (.ebsession, older .ebgb / .rvgb), IGV (.xml), JBrowse 2 (.jbrowse, .json)
+    # and UCSC (.txt) sessions; saves as EditBrowser (default), IGV or JBrowse 2
+    _SESSION_FILTER = "Session (*.ebsession *.ebgb *.rvgb *.xml *.jbrowse *.json *.txt);;All files (*)"
 
     def open_session_file(self, path: str | None = None) -> None:
-        """File > Open Session…: a saved .rvgb (genome, tracks, view, bookmarks), in a
-        tab of its own."""
+        """File > Open session…: a saved session (genome, tracks, view, bookmarks) of
+        EditBrowser, IGV, JBrowse 2 or UCSC, in a tab of its own."""
         if path is None:
             path, _ = QFileDialog.getOpenFileName(
                 self, "Open Session", str(self.session.parent), self._SESSION_FILTER)
@@ -3209,9 +3210,10 @@ class GenomeBrowserWindow(QMainWindow):
 
         if self.blank:                 # no genome open: nothing to save
             return None
+        formats = gt.session_save_formats(self.reference, self.panel.canvas.tracks)
         if path is None:
-            # saved as IGV sessions, so named like IGV names them (qian 2026-12-13)
-            start = self.session.parent / f"{self.reference.name}_session.xml"
+            # EditBrowser's own session by default (qian 2026-12-17)
+            start = self.session.parent / f"{self.reference.name}_session{gt.SESSION_SUFFIX}"
             from editbrowser.backends import web_files as _wf
             from editbrowser.backends import web_sessions as _wsx
 
@@ -3222,18 +3224,17 @@ class GenomeBrowserWindow(QMainWindow):
                     if self.session.parent == _wsx.online_dir() else ""
                 start = _wsx.unique_path(_wsx.online_session_path(
                     name or f"{self.reference.name}_session"))
-            web = _wf.is_web_path(self.reference)
-            path, chosen = QFileDialog.getSaveFileName(
-                self, "Save Session", str(start),
-                "EditBrowser session (*.rvgb)" if web else self._SAVE_FILTER)
-            if path and not web and chosen.startswith("IGV") and not path.lower().endswith(
-                    (gt.IGV_SESSION_SUFFIX, gt.SESSION_SUFFIX)):
-                path += gt.IGV_SESSION_SUFFIX
+            # format and file in the app's own window (path field + Browse…): the
+            # macOS save panel hides its type menu (qian 2026-12-17)
+            from editbrowser.widgets.session_format import ask_save_path
+
+            got = ask_save_path(self, formats, start)
+            path = str(got) if got is not None else None
         if not path:
             return None
-        out = Path(path)
-        if out.suffix.lower() not in (gt.SESSION_SUFFIX, gt.IGV_SESSION_SUFFIX):
-            out = out.with_name(out.name + gt.SESSION_SUFFIX)
+        # only formats whose program can open this session (no server files in
+        # IGV or JBrowse; qian 2026-12-17)
+        out = gt.with_session_suffix(path, "", formats)
         panel = self.panel
         extras = {"bookmarks": [b.to_json() for b in panel._bookmarks],
                   "bookmark_groups": list(getattr(panel, "_bm_groups", [])),

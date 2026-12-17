@@ -69,8 +69,7 @@ SHORTCUTS: list[tuple[str, str, list[tuple[str, tuple[str, ...]]]]] = [
     ("File", "Open, save and close", [
         ("Open genome…", ("std:Open",)),
         ("New tab", ("Ctrl+T",)),
-        ("Open genome from the web…", ("Ctrl+Shift+O",)),
-        ("Add tracks from the web…", ("Ctrl+Alt+O",)),
+        ("Open from the web…", ("Ctrl+Shift+O",)),
         ("Open copied web addresses (outside a text box)", ("std:Paste",)),
         ("Save session as…", ("std:SaveAs",)),
         ("Export image…", ("Ctrl+Shift+E",)),
@@ -1362,14 +1361,15 @@ MANUAL = [
          "peaks, repeats (RepeatMasker .out) and more. Dropping files on the window "
          "works too."),
         ("3. From the web",
-         "File › Open genome from the web… (⇧⌘O) takes a web address, a GenArk "
-         "accession or a UCSC link, or opens a common genome in one click. "
-         "Tracks › Add tracks from the web… (⌥⌘O) takes track addresses. Only the "
+         "File › Open from the web… (⇧⌘O): on its Genome tab a web address, a "
+         "GenArk accession or a UCSC link, or a common genome in one click; on "
+         "its Tracks tab track addresses. Only the "
          "parts you look at are downloaded."),
         ("4. Save your work",
          "File › Save session as… (⇧⌘S) keeps the genome, tracks, place and "
-         "bookmarks. Open it again from the Sessions tab (⌘7) or File › Open "
-         "session…. IGV can open the same session file."),
+         "bookmarks, as an EditBrowser session (.ebsession). Pick IGV or JBrowse 2 in "
+         "its dialog to save one those programs open. Open it again from the "
+         "Sessions tab (⌘7) or File › Open session…."),
     ]),
     ("Curate gene models", "Fix genes on the editing track", [
         ("1. Start editing",
@@ -1422,23 +1422,31 @@ MANUAL = [
          ".csi beside it) is read one sequence at a time. bigBed and bigGenePred "
          "files are read the same way."),
         ("How do I open a genome from UCSC or a track hub?",
-         "File › Open genome from the web… and paste the hub.txt address, a GenArk "
+         "File › Open from the web… and paste the hub.txt address, a GenArk "
          "accession (GCA_…) or a UCSC browser link. Tracks › Browse online tracks… "
          "lists the tracks UCSC has for that genome."),
         ("Where is the web cache and can I clear it?",
-         "Cache… in Open genome from the web shows its size and sets the limit (20 "
+         "Cache… in Open from the web shows its size and sets the limit (20 "
          "GB at first). Clear removes the pieces; they are fetched again when needed."),
         ("How do I open files on a server or cluster?",
-         "In Open genome from the web… or Add tracks from the web…, Server files… "
-         "lists the folders on a server you reach with ssh (a Host in your "
-         "~/.ssh/config, or user@server); or type an address such as "
+         "In File › Open from the web…, under Your own "
+         "server, pick or type a server you reach with ssh (a Host in your "
+         "~/.ssh/config, or name@address) and click Browse files… to pick the "
+         "files; or type an address such as "
          "sftp://myserver/~/data/sample.bam. Your ssh keys and settings are used; "
          "a password or code is asked in a window and never saved. Only the parts "
          "you look at are read, so keep the index (.bai, .tbi, .fai) beside the "
          "file. The files are read only."),
-        ("Can IGV open my session?",
-         "Yes. A session with a genome on this computer is saved as an IGV session. "
-         "IGV sessions (.xml) and UCSC session files open here too."),
+        ("Can IGV or JBrowse open my session?",
+         "Yes, if you save it for them: in File › Save session as…, choose IGV "
+         "session (.xml) or JBrowse 2 session (.jbrowse, opened by JBrowse Desktop "
+         "with File › Open). They show the genome, the place and the tracks they "
+         "can read; files from the web and formats they cannot read are left out. "
+         "The file still keeps everything EditBrowser needs, so it opens here with "
+         "nothing lost. Open session… also opens sessions saved by IGV (.xml), "
+         "JBrowse 2 (.jbrowse, config.json, exported .json) and UCSC (a saved "
+         "settings file). UCSC cannot be offered as a save choice: it reads only "
+         "files on the web, never files on your computer."),
         ("How do I group bookmarks?",
          "Bookmarks › Manage bookmarks… (or Manage on the Bookmarks tab) lists the "
          "groups: make, rename and delete them, and drag bookmarks onto a group. On "

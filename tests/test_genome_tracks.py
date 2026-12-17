@@ -298,11 +298,11 @@ def test_session_roundtrip(tmp_path):
     bed = tmp_path / "a.bed"
     bed.write_text("c1\t0\t2\tx\n")
     path = gt.session_path_for(ref)
-    assert path.name == "g.fa_browser.rvgb"
+    assert path.name == "g.fa_browser.ebsession"
     gt.write_session(path, ref, [gt.open_track(bed)], "c1:1-4")
     data = gt.read_session(path)
     assert data["reference"] == str(ref) and data["tracks"][0]["path"] == str(bed)
-    assert gt.session_path_for(ref).name == "g.fa_browser_2.rvgb"
+    assert gt.session_path_for(ref).name == "g.fa_browser_2.ebsession"
 
 
 def test_fasta_index_reports_progress_and_can_cancel(tmp_path):

@@ -513,6 +513,24 @@ class _AddTile(QAbstractButton):
         super().leaveEvent(event)
 
 
+def rounded_field(w: QWidget) -> None:
+    """The app's text box look: rounded corners, light grey edge, blue edge while
+    typing (one line 24 px high, like the drop-downs and buttons beside it)."""
+    from editbrowser.widgets import rail_style as rs
+
+    kind = "QPlainTextEdit" if isinstance(w, QPlainTextEdit) else "QLineEdit"
+    if not w.objectName():
+        w.setObjectName("roundedField")
+    name = w.objectName()
+    pad = "4px 4px" if kind == "QPlainTextEdit" else "0px 8px"
+    w.setStyleSheet(
+        f"{kind}#{name} {{ border: 1px solid palette(mid); border-radius: 6px;"
+        f" padding: {pad}; background: palette(base); }}"
+        f"{kind}#{name}:focus {{ border-color: {rs.ACCENT}; }}")
+    if kind == "QLineEdit":
+        w.setFixedHeight(24)
+
+
 class GenomeTiles(QWidget):
     """The tiles by group (small groups share a line of up to 7), a "+" tile at the end and an
     "Edit list" button; ``chosen`` when one is clicked. Right-click a tile to edit
@@ -520,7 +538,9 @@ class GenomeTiles(QWidget):
     used to fill in a new genome."""
 
     chosen = Signal(object)
+    reloaded = Signal()
     PER_ROW = 8
+    MAX_ROWS = 2             # the window shows 2 lines, the rest scroll (qian 2026-12-17)
 
     def __init__(self, parent: QWidget | None = None, address=None) -> None:
         super().__init__(parent)
@@ -622,11 +642,22 @@ class GenomeTiles(QWidget):
         self._outer.activate()
         self.adjustSize()
         self.updateGeometry()
+        self.reloaded.emit()
         w = self.window()
         if w is not None and w is not self and w.isVisible():
             from PySide6.QtCore import QTimer
 
             QTimer.singleShot(0, self._fit_window)
+
+    def lines(self) -> int:
+        return self._outer.count()
+
+    def height_for_rows(self, n: int) -> int:
+        """The height of the first ``n`` lines of cards (with their group names)."""
+        hs = [self._outer.itemAt(i).sizeHint().height()
+              for i in range(min(n, self._outer.count()))]
+        m = self._outer.contentsMargins()
+        return sum(hs) + self._outer.spacing() * max(0, len(hs) - 1) + m.top() + m.bottom()
 
     def _fit_label(self, lab: QLabel, cards: int) -> None:
         """A group name no wider than its cards (a long one ends in "…"), so the
@@ -926,7 +957,7 @@ class CommonGenomesDialog(_dialog_base()):
     def __init__(self, parent: QWidget | None, *, select: int | None = None,
                  new: CommonGenome | None = None) -> None:
         super().__init__(parent, "Common genomes",
-                         subtitle="The genomes shown at the top of Open genome from the web",
+                         subtitle="The genomes shown at the top of Open from the web",
                          width=0)
         self.genomes = genome_list()
         self._loading = False
@@ -1010,6 +1041,12 @@ class CommonGenomesDialog(_dialog_base()):
                                        "https://example.org/genes.bb  Genes")
         self.tracks.setMinimumHeight(96)
         self.tracks.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        # the rounded look of the address boxes in Open from the web (qian
+        # 2026-12-17)
+        for w in (self.name, self.label, self.genome, self.position):
+            rounded_field(w)
+        rounded_field(self.tracks)
+        self.group.setFixedHeight(24)
         # one clear way to fill the whole card from the online genomes list (qian)
         # right under the Name field (qian 2026-12-11)
         self.choose_btn = self._small("Fill in from online genomes…", self._choose_genome,

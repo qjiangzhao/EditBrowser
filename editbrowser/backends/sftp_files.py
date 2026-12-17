@@ -188,6 +188,55 @@ def ssh_hosts() -> list[str]:
     return seen
 
 
+_dest_cache: dict = {}
+
+
+def destination(user: str, host: str, port: int | None = None) -> dict | None:
+    """What ssh connects to for a server name, from the person's ssh config
+    (``ssh -G``): {"user", "hostname", "port", "jump", "alias"}; ``alias`` True when
+    the name is a short name set up in ~/.ssh/config. None when unknown."""
+    key = (user, host, port)
+    if key in _dest_cache:
+        return _dest_cache[key]
+    ssh = ssh_program()
+    got = None
+    if ssh and host and not host.startswith("-"):
+        t = Target(user, host, port, "/")
+        try:
+            out = subprocess.run([ssh, "-G", *_base_args(t), "--", host],
+                                 capture_output=True, text=True, timeout=5,
+                                 stdin=subprocess.DEVNULL, **_no_window())
+            conf = {}
+            for line in out.stdout.splitlines():
+                k, _, v = line.partition(" ")
+                conf.setdefault(k.lower(), v.strip())
+            if out.returncode == 0 and conf.get("hostname"):
+                jump = conf.get("proxyjump", "")
+                got = {"user": conf.get("user", ""), "hostname": conf["hostname"],
+                       "port": int(conf.get("port", "22") or 22),
+                       "jump": "" if jump.lower() == "none" else jump,
+                       "alias": conf["hostname"].lower() != host.lower()
+                       or host in ssh_hosts()}
+        except (OSError, subprocess.SubprocessError, ValueError):
+            got = None
+    _dest_cache[key] = got
+    return got
+
+
+def describe(user: str, host: str, port: int | None = None) -> str:
+    """Plain words for where a server name leads: "ubuntu@134.130.1.2"
+    (", port 2222", ", through gate")."""
+    d = destination(user, host, port)
+    if d is None:
+        return ""
+    text = (f"{d['user']}@" if d["user"] else "") + d["hostname"]
+    if d["port"] != 22:
+        text += f", port {d['port']}"
+    if d["jump"]:
+        text += f", through {d['jump']}"
+    return text
+
+
 def _control_dir() -> Path | None:
     """Where the app keeps its shared-connection sockets: short (a socket path may
     be at most ~100 characters), private to this user."""
@@ -994,6 +1043,38 @@ def home_url(url: str) -> str:
     t = split(url)
     home = _run(url, lambda c, p: c.home())
     return make_url(t.user, t.host, t.port, home)
+
+
+# folders people keep data in on clusters, besides home (<u> is the user name)
+PLACE_GUESSES = (("Work", "/work/<u>"), ("HPC work", "/hpcwork/<u>"),
+                 ("Scratch", "/scratch/<u>"), ("Scratch", "/scratch/users/<u>"),
+                 ("Data", "/data/<u>"), ("Projects", "/projects"),
+                 ("Group", "/groups"))
+
+
+def places(url: str) -> list[tuple[str, str]]:
+    """(label, folder) of the usual places on ``url``'s server that exist: Home,
+    then the work and scratch folders clusters keep (/work/<user>, /hpcwork/<user>,
+    …). One request each on the open connection."""
+    t = split(url)
+    user = t.user or (destination(t.user, t.host, t.port) or {}).get("user", "")
+
+    def go(c: Connection, _p: str) -> list[tuple[str, str]]:
+        out = [("Home", c.home())]
+        for label, pat in PLACE_GUESSES:
+            if "<u>" in pat and not user:
+                continue
+            path = pat.replace("<u>", user)
+            try:
+                a = c.stat(path)
+            except (OSError, _wf().WebError):
+                continue
+            if (a.get("perm", 0) & _S_IFMT) == _S_IFDIR and \
+                    all(path != p for _l, p in out):
+                out.append((label, path))
+        return out
+
+    return _run(url, go)
 
 
 def real_url(url: str) -> str:

@@ -93,14 +93,15 @@ def online_session_path(name: str) -> Path:
 
 
 def unique_path(path: Path) -> Path:
-    from .genome_tracks import SESSION_SUFFIX
+    from .genome_tracks import SESSION_SUFFIX, session_stem
 
     if not path.exists():
         return path
-    stem = path.name[:-len(SESSION_SUFFIX)] if path.name.endswith(SESSION_SUFFIX) else path.stem
+    stem = session_stem(path)
+    suffix = path.name[len(stem):] or SESSION_SUFFIX
     k = 2
     while True:
-        cand = path.with_name(f"{stem} {k}{SESSION_SUFFIX}")
+        cand = path.with_name(f"{stem} {k}{suffix}")
         if not cand.exists():
             return cand
         k += 1
@@ -183,11 +184,12 @@ def hide_earlier_auto_sessions() -> None:
         st = _settings()
         if st.value(AUTO_KEY) is not None:
             return
-        from .genome_tracks import SESSION_SUFFIX
+        from .genome_tracks import OLD_SESSION_SUFFIX
 
+        # (made only by versions that wrote .rvgb)
         folder = online_dir()
-        found = sorted(str(p) for p in folder.glob(f"*{SESSION_SUFFIX}")
-                       if not p.name.endswith(f"_browser{SESSION_SUFFIX}")) \
+        found = sorted(str(p) for p in folder.glob(f"*{OLD_SESSION_SUFFIX}")
+                       if not p.name.endswith(f"_browser{OLD_SESSION_SUFFIX}")) \
             if folder.is_dir() else []
         st.setValue(AUTO_KEY, json.dumps(found))
         _auto = set(found)

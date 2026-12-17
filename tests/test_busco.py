@@ -213,7 +213,7 @@ def test_busco_window_and_curate_line_follow_the_models(qapp, tmp_path):
     fa = tmp_path / "g.fa"
     fa.write_text(">chr1\n" + "\n".join(seq[i:i + 60] for i in range(0, len(seq), 60))
                   + "\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "name": "ann.gff3", "settings": {}}])
     panel = cv.ContigViewPanel(session)
     panel.resize(1200, 700)
@@ -590,7 +590,7 @@ def test_a_genome_run_opens_beside_the_check_of_the_models(qapp, tmp_path):
     fa.write_text(">chr1\n" + "\n".join(seq[i:i + 60] for i in range(0, len(seq), 60))
                   + "\n")
     ann = tmp_path / "ann.gff3"
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "name": "ann.gff3", "settings": {}}])
     run = tmp_path / "busco_out" / "run_test_odb10"
     run.mkdir(parents=True)
@@ -984,7 +984,7 @@ def _genome_only(qapp, tmp_path, prots):
     fa = tmp_path / "g.fa"
     fa.write_text(">chr1\n" + "\n".join(seq[i:i + 60] for i in range(0, len(seq), 60))
                   + "\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [])
     panel = cv.ContigViewPanel(session)
     panel.resize(1200, 700)

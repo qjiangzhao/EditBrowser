@@ -391,6 +391,6 @@ def parse_link(text: str) -> Link:
         return Link("hub", url=url)
     if low.endswith(GENOME_ENDINGS):
         return Link("genome", url=url)
-    if low.endswith(".rvgb"):
+    if low.endswith((".rvgb", ".ebgb", ".ebsession")):
         return Link("unknown", url=url, note="Sessions open from a file on this computer.")
     return Link("track", url=url)

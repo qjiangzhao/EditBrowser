@@ -255,7 +255,8 @@ def test_server_files_window_puts_addresses_in_add_tracks(qapp, server, monkeypa
     (root / "data" / "sub").mkdir()
     monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
     web = wo.OpenFromWebDialog(None, "", wo.TRACKS)
-    assert any(b.text() == "Server files…" for b in web.findChildren(type(web.open_btn)))
+    assert web.server_combo.lineEdit().placeholderText() == "name@server address"
+    assert any(b.text() == "Browse files…" for b in web.findChildren(type(web.open_btn)))
     d = sl.ServerFilesDialog(web, "tracks")
     d.server.setEditText("testhost")
     d.folder.setText("~/data")
@@ -268,14 +269,295 @@ def test_server_files_window_puts_addresses_in_add_tracks(qapp, server, monkeypa
     assert names == ["sub", "a.bam", "b.bw"]                # folders first, no index
     assert d.folder.text() == root.as_posix() + "/data"     # ~ worked out
     assert d.status.text() == "1 folder, 2 files"
+    # a folder: Open folder goes into it (qian 2026-12-17 could not navigate)
+    d.files.topLevelItem(0).setSelected(True)
+    assert d.use_btn.text() == "Open folder"
+    d._use()
+    end = time.monotonic() + 20
+    while not d.folder.text().endswith("/sub") and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.02)
+    assert d.folder.text().endswith("/data/sub") and d.status.text() == "This folder is empty."
+    d._up()
+    end = time.monotonic() + 20
+    while d.files.topLevelItemCount() < 3 and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.02)
     for i in (1, 2):
         d.files.topLevelItem(i).setSelected(True)
+    assert d.use_btn.text() == "Add"
     d._use()
     assert d.picked == [f"{base}/data/a.bam", f"{base}/data/b.bw"]
     assert "testhost" in sl.remembered_servers()
     monkeypatch.setattr(sl, "ServerFilesDialog",
-                        lambda parent, mode: type("D", (), {"exec": lambda s: 1,
+                        lambda parent, mode, server="": type("D", (), {"exec": lambda s: 1,
                                                             "picked": d.picked})())
     sl.pick_into(web)
     assert web.lines() == d.picked
     web.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_window_says_where_a_short_name_leads(qapp, tmp_path, monkeypatch):
+    """qian 2026-12-17: "I don't know which server I am connecting to"."""
+    from editbrowser.widgets import sftp_login as sl
+
+    fake = tmp_path / "ssh"
+    fake.write_text("#!/bin/sh\n"
+                    "printf 'user ubuntu\\nhostname 134.130.0.7\\nport 22\\n"
+                    "proxyjump none\\n'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("EDITBROWSER_SSH", str(fake))
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: ["icips-cloud"])
+    sf._dest_cache.clear()
+    assert sf.describe("", "icips-cloud") == "ubuntu@134.130.0.7"
+    d = sl.ServerFilesDialog(None, "tracks")
+    try:
+        # a name only in ~/.ssh/config is not connected to unasked
+        assert d.server.currentText() == "" and d._job is None
+        assert d.server.itemData(0, sl.Qt.ItemDataRole.ToolTipRole) == \
+            "icips-cloud connects to ubuntu@134.130.0.7 (set in your ~/.ssh/config)"
+        assert d.where.text() == sl.NEW_HINT                 # how to add a server
+        assert any(b.text() == sl.NEW_SERVER for b in d.findChildren(type(d.use_btn)))
+        d.server.setEditText("icips-cloud")
+        # the real address is on hover, no grey line (qian 2026-12-17)
+        assert d.server.toolTip().startswith("icips-cloud connects to ubuntu@134.130.0.7")
+        assert d.where.text() == "" and d.where.isHidden()
+        d._new_server()
+        assert d.server.currentText() == "" and d.where.text() == sl.NEW_HINT
+    finally:
+        d.close()
+        sf._dest_cache.clear()
+
+
+@needs_server
+def test_download_copies_files_with_their_index(qapp, server, tmp_path, monkeypatch):
+    """qian 2026-12-17: download a file from the server to this computer."""
+    import time
+
+    from editbrowser.widgets import sftp_login as sl
+    from editbrowser.widgets import web_open as wo
+
+    root, base = server
+    (root / "a.bam").write_bytes(os.urandom(300_000))
+    (root / "a.bam.bai").write_bytes(b"i" * 100)
+    (root / "b.txt").write_bytes(b"b")
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
+    out = tmp_path / "down"
+    out.mkdir()
+    monkeypatch.setattr(wo, "ask_download_place", lambda *a, **k: out / "a.bam")
+    said = []
+    monkeypatch.setattr(sl.QMessageBox, "information", lambda *a: said.append(a[2]))
+    d = sl.ServerFilesDialog(None, "tracks", "testhost")
+    d.folder.setText(root.as_posix())
+    d._list_typed()
+    end = time.monotonic() + 20
+    while d.files.topLevelItemCount() < 2 and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.02)
+    d.files.topLevelItem(0).setSelected(True)               # a.bam
+    assert d.down_btn.isEnabled()
+    d._download()
+    end = time.monotonic() + 20
+    while not said and time.monotonic() < end:
+        qapp.processEvents()
+        time.sleep(0.02)
+    assert (out / "a.bam").read_bytes() == (root / "a.bam").read_bytes()
+    assert (out / "a.bam.bai").is_file() and not (out / "b.txt").exists()
+    assert said and said[0].startswith("Saved 2 files")
+    d.close()
+
+
+@needs_server
+def test_folder_list_has_the_folders_above_places_and_recent(qapp, server, monkeypatch):
+    """qian 2026-12-17: from home, how to go to work/<user>: the Folder drop-down."""
+    import time
+
+    from editbrowser.widgets import sftp_login as sl
+
+    root, base = server
+    (root / "a" / "b").mkdir(parents=True)
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
+    monkeypatch.setattr(sf, "PLACE_GUESSES", (("Work", root.as_posix() + "/a"),))
+    sl._places.clear()
+    d = sl.ServerFilesDialog(None, "tracks", "testhost")
+
+    def wait(cond):
+        end = time.monotonic() + 20
+        while not cond() and time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+    try:
+        wait(lambda: d._url and d._job is None)
+        d.folder.setText(root.as_posix() + "/a/b")
+        d._list_typed()
+        wait(lambda: d._url.endswith("/a/b") and d._job is None)
+        box = d.folder_box
+        items = [(box.itemText(i).strip(), box.itemData(i)) for i in range(box.count())]
+        paths = [p for _t, p in items if p]
+        assert items[0] == ("This folder and above", None)
+        assert paths[0] == "/" and root.as_posix() + "/a" in paths
+        assert ("Work  (" + root.as_posix() + "/a)", root.as_posix() + "/a") in items
+        assert ("Recent", None) in items
+        i = paths.index(root.as_posix() + "/a")
+        box.activated.emit([k for k in range(box.count()) if box.itemData(k)][i])
+        wait(lambda: d._url.endswith("/a") and d._job is None)
+        assert [d.files.topLevelItem(k).text(0)
+                for k in range(d.files.topLevelItemCount())] == ["b"]
+    finally:
+        d.close()
+        sl._places.clear()
+
+
+def test_bookmark_a_server_folder(qapp, server, monkeypatch):
+    """qian 2026-12-17: bookmark a folder on a server; bookmarks head the Folder
+    list. No List button (picking or Enter lists)."""
+    import time
+
+    from PySide6.QtWidgets import QPushButton
+
+    from editbrowser.widgets import sftp_login as sl
+
+    root, base = server
+    (root / "deep" / "er").mkdir(parents=True)
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
+    d = sl.ServerFilesDialog(None, "tracks", "testhost")
+
+    def wait(cond):
+        end = time.monotonic() + 20
+        while not cond() and time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.02)
+
+    try:
+        assert "List" not in [b.text() for b in d.findChildren(QPushButton)]
+        wait(lambda: d._url and d._job is None)
+        target = root.as_posix() + "/deep/er"
+        d.folder.setText(target)
+        d._list_typed()
+        wait(lambda: d._url.endswith("/deep/er") and d._job is None)
+        assert d.mark_btn.isEnabled() and d.mark_btn.property("bookmarked") is False
+        d.mark_btn.click()
+        assert d.mark_btn.property("bookmarked") is True
+        assert sl.bookmarks("testhost") == [target]
+        box = d.folder_box
+        assert box.itemText(0) == "Bookmarks" and box.itemData(1) == target
+        d._up()
+        wait(lambda: d._url.endswith("/deep") and d._job is None)
+        assert d.mark_btn.property("bookmarked") is False
+        box.activated.emit(1)                # the bookmark row
+        wait(lambda: d._url.endswith("/deep/er") and d._job is None)
+        assert d.mark_btn.property("bookmarked") is True
+        d.mark_btn.click()                   # remove it again
+        assert sl.bookmarks("testhost") == []
+        assert box.itemText(0) == "This folder and above"
+    finally:
+        d.close()
+
+
+def test_globe_opens_the_tab_it_was_closed_on(qapp, monkeypatch):
+    """qian 2026-12-17: the top bar's globe opens Genome at first, then the tab
+    the window was closed on."""
+    from editbrowser.widgets import web_open as wo
+
+    seen = []
+
+    class Fake:
+        def __init__(self, parent, text, mode, genome_open=False):
+            seen.append(mode)
+            self.mode = mode
+
+        def exec(self):
+            self.mode = wo.TRACKS            # the person switched tab, then closed
+            return wo.Dialog.DialogCode.Rejected
+
+    monkeypatch.setattr(wo, "OpenFromWebDialog", Fake)
+    monkeypatch.setattr(wo, "_current_genome_name", lambda win: "g.fa")
+    wo.QSettings().remove(wo.LAST_TAB_KEY)
+    wo.open_from_web(None, "", None)
+    wo.open_from_web(None, "", None)
+    assert seen == [wo.GENOME, wo.TRACKS]
+    wo.open_from_web(None, "", wo.GENOME)    # File › Open genome from the web
+    assert seen[-1] == wo.GENOME
+
+
+def test_address_box_hover_shows_the_address_or_examples(qapp):
+    """qian 2026-12-17: hover shows the whole address once one is in, the
+    examples while the box is empty."""
+    from editbrowser.widgets import web_open as wo
+
+    d = wo.OpenFromWebDialog(None, "", wo.GENOME, genome_open=True)
+    try:
+        edit = d.pages[wo.GENOME]["edit"]
+        assert edit.toolTip() == wo.GENOME_EXAMPLES
+        url = "sftp://me@host/a/very/long/path/genome.fasta"
+        edit.setText(url)
+        assert edit.toolTip() == url
+        edit.clear()
+        assert edit.toolTip() == wo.GENOME_EXAMPLES
+    finally:
+        d.close()
+
+
+def test_common_genome_cards_keep_their_height_after_a_change(qapp):
+    """qian 2026-12-17: after adding a card the cards shrank to a sliver (the
+    3-line area was measured before the new cards were shown)."""
+    import time
+
+    from editbrowser.widgets import web_open as wo
+
+    d = wo.OpenFromWebDialog(None, "", wo.GENOME, genome_open=True)
+    d.show()
+    try:
+        tiles = d.pages[wo.GENOME]["tiles"]
+        area = tiles.parentWidget().parentWidget()
+        qapp.processEvents()
+        before = area.height()
+        assert before > 100
+        tiles.reload()                       # what Add, Edit list and Remove do
+        end = time.monotonic() + 2
+        while time.monotonic() < end:
+            qapp.processEvents()
+        assert area.height() == before
+    finally:
+        d.close()
+
+
+def test_tracks_tab_offers_to_link_a_local_genome(qapp, tmp_path, monkeypatch):
+    """qian 2026-12-17: on the Tracks tab, a genome file that is not linked to its
+    assembly online shows the side panel's link card instead of Browse online
+    tracks…; once linked, Browse online tracks… is back."""
+    from PySide6.QtWidgets import QWidget
+
+    from editbrowser.backends import genome_links as gl
+    from editbrowser.widgets import web_open as wo
+
+    fa = tmp_path / "my_genome.fa"
+    fa.write_text(">c1\nACGT\n")
+
+    class Panel:
+        _session = {"reference": str(fa)}
+
+    win = QWidget()
+    win.panel = Panel()
+    win.blank = False
+    monkeypatch.setattr(wo, "_window_of", lambda w: win)
+    monkeypatch.setattr(wo, "genome_web_url", lambda w: "")
+    linked = {}
+    monkeypatch.setattr(gl, "key_for", lambda ref: linked.get(ref, ""))
+    monkeypatch.setattr(wo, "link_genome", lambda panel: linked.update({str(fa): "hg38"}))
+    d = wo.OpenFromWebDialog(win, "", wo.TRACKS, genome_open=True)
+    d.show()
+    try:
+        card = d.pages[wo.TRACKS]["page"].findChild(wo._LinkCard)
+        assert card is not None and card.isVisible()
+        assert card.name.text() == "my_genome.fa"
+        online = [b for b in d.findChildren(type(card.btn))
+                  if b.text() == "Browse online tracks…"][0]
+        assert online.isHidden()
+        card.btn.click()                     # link it
+        assert card.isHidden() and not online.isHidden()
+    finally:
+        d.close()
+        win.deleteLater()

@@ -4567,7 +4567,8 @@ class _NavFolder(QObject):
 
     def _items(self) -> list:
         p = self.panel
-        return [getattr(p, n, None) for n in ("_split_btn", "_dot_btn", "_image_btn",
+        return [getattr(p, n, None) for n in ("_web_btn", "_split_btn", "_dot_btn",
+                                               "_image_btn",
                                                "_copy_pos_btn",
                                                "_mark_btn", "_nav_fit_btn", "_select_btn",
                                                "_zoom_slider", "_zoom_in_btn",
@@ -5422,11 +5423,19 @@ class ContigViewPanel(QWidget):
                                  "This genome again on a new side, with its own place "
                                  "and zoom (up to 6); × on a side closes it", h)
         split.clicked.connect(self._split_view)
+        # Open from the web (genome or tracks, public or your own server), qian
+        # 2026-12-17: a small icon after Split
+        web_key = "⇧⌘O" if sys.platform == "darwin" else "Ctrl+Shift+O"
+        web = make_icon_button(host, "web", f"Open from the web ({web_key})",
+                               "Genomes and tracks from a web address, or files on "
+                               "your own server (ssh)", h)
+        web.clicked.connect(self._open_from_web)
         for w in (out_, in_, sl):
             w.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
             lay.addWidget(w)
-        for w in (sel, fit, mark, copy_pos, image, dot, split):
+        for w in (sel, fit, mark, copy_pos, image, dot, split, web):
             lay.addWidget(w)
+        self._web_btn = web
         self._split_btn = split
         self._dot_btn = dot
         self._copy_pos_btn = copy_pos
@@ -5461,11 +5470,25 @@ class ContigViewPanel(QWidget):
         self._nav_ctl_h = h
         for btn in (self._select_btn, self._nav_fit_btn, self._mark_btn,
                     self._copy_pos_btn, self._image_btn, self._dot_btn,
-                    self._split_btn):
+                    self._split_btn, getattr(self, "_web_btn", None)):
+            if btn is None:
+                continue
             style_icon_button(btn, h)
         for btn in (self._zoom_out_btn, self._zoom_in_btn):
             btn.setFixedSize(h, h)
         self._zoom_slider.setFixedHeight(h)
+
+    def _open_from_web(self) -> None:
+        """The top bar's globe: Open from the web, on the Tracks tab when a genome is
+        open (web_open.py)."""
+        try:
+            from editbrowser.widgets import web_open
+
+            web_open.open_from_web(self.window(), "", None)
+        except Exception:  # noqa: BLE001 - a Qt slot must not raise
+            import logging
+
+            logging.getLogger(__name__).exception("Open from the web")
 
     def _zoom_range(self) -> tuple[float, float] | None:
         c, m = self.canvas, self.canvas.model
@@ -5653,6 +5676,14 @@ class ContigViewPanel(QWidget):
             self._goto.setCursorPosition(0)
 
     def _sync_nav_right(self) -> None:
+        """Line Go to up with the options panel (see _sync_nav_right_now). Called from
+        timers: a window closing may have deleted its widgets by then."""
+        try:
+            self._sync_nav_right_now()
+        except RuntimeError:          # a widget already deleted (window closing)
+            pass
+
+    def _sync_nav_right_now(self) -> None:
         """Line Go to up with the options panel: its left edge at the section titles,
         the group ending at the bar's right margin. Without the panel: natural size."""
         right = self._nav_right
@@ -8463,14 +8494,13 @@ class ContigViewPanel(QWidget):
             QMessageBox.information(self, "Genome browser session",
                                     "Can't find the genome (FASTA) of this result.")
             return
-        target, _f = QFileDialog.getSaveFileName(
-            self, "Save genome browser session",
-            str(gt.session_path_for(ref).with_suffix(gt.IGV_SESSION_SUFFIX)),
-            "IGV session (*.xml);;EditBrowser session (*.rvgb)")
-        if not target:
+        formats = gt.session_save_formats(ref, self.canvas.tracks)
+        from editbrowser.widgets.session_format import ask_save_path
+
+        got = ask_save_path(self, formats, gt.session_path_for(ref))   # app's own window
+        if got is None:
             return
-        if not target.lower().endswith((gt.SESSION_SUFFIX, gt.IGV_SESSION_SUFFIX)):
-            target += gt.IGV_SESSION_SUFFIX if _f.startswith("IGV") else gt.SESSION_SUFFIX
+        target = str(gt.with_session_suffix(got, "", formats))
         gt.write_session(Path(target), ref, self.canvas.tracks, self._current_locus())
         self.fileWritten.emit(Path(target))
         self._refresh_sessions_panel(Path(target))
@@ -8518,7 +8548,7 @@ class ContigViewPanel(QWidget):
             start = str(Path(self._path).parent) if self._path else ""
             chosen, _f = QFileDialog.getOpenFileName(
                 self, "Open Session", start,
-                "Session (*.rvgb *.xml *.txt);;All files (*)")
+                gt.OPEN_FILTER)
             if not chosen:
                 return
             path = Path(chosen)

@@ -20,7 +20,7 @@ def test_fasta_opens_a_window_and_writes_a_session(qapp, tmp_path):
     assert manager.open_path(_fasta(tmp_path))
     win = manager.windows[0]
     assert win.windowTitle() == "g.fa"
-    assert (tmp_path / "g.fa_browser.rvgb").is_file()
+    assert (tmp_path / "g.fa_browser.ebsession").is_file()
     assert manager.open_path(win.session) and len(manager.windows) == 1    # same window
     win.close()
 

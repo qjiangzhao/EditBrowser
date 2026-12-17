@@ -112,7 +112,7 @@ def fetch_settings(ref: SessionRef, progress=None, cancel=None) -> str:
                 "UCSC asked to check that a person is using it, so the session could "
                 "not be read here. In the UCSC browser, open the session, then use My "
                 "Data › My Sessions › Save settings to a local file, and open that file "
-                "here (paste its path in Open genome from the web).")
+                "here (paste its path in File › Open from the web).")
         if re.search(r"not found|does not exist|no session", page, re.I):
             raise SessionError(f"UCSC has no shared session {ref.name} of {ref.user}. "
                                "Is it shared (the Share box on My Sessions)?")

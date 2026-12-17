@@ -64,7 +64,9 @@ VIEW_READ_BUDGET = 1_000_000     # reads in one view at most (Display > Max read
 READS_UNKNOWN_DEPTH_SPAN = 100_000
 BAM_MEMORY_LIMIT = 300_000_000   # bytes: pure-Python BAM reader loads files up to this
 BAM_FETCH_LIMIT = 50_000         # reads kept per fetched window (downsampled beyond)
-SESSION_SUFFIX = ".rvgb"
+SESSION_SUFFIX = ".ebsession"      # an EditBrowser session (qian 2026-12-17; was .rvgb)
+OLD_SESSION_SUFFIX = ".rvgb"       # sessions written before; still opened
+SESSION_SUFFIXES = (SESSION_SUFFIX, ".ebgb", OLD_SESSION_SUFFIX)   # .ebgb: one day only
 SESSION_FORMAT = "repeatviewer-browser"
 
 ANNOTATION_SUFFIXES = (".gff", ".gff3", ".gtf", ".bed", ".gff.gz", ".gff3.gz",
@@ -5874,25 +5876,99 @@ def update_session_extras(path: Path, extras: dict) -> None:
 
 
 IGV_SESSION_SUFFIX = ".xml"     # a session IGV saved (EditBrowser opens it too)
+JBROWSE_SESSION_SUFFIX = ".jbrowse"   # a JBrowse Desktop session (JSON)
+
+
+def session_stem(path: Path) -> str:
+    """The name of a session file without its ending (.ebsession, .rvgb, .xml, .jbrowse)."""
+    name = Path(path).name
+    for suf in SESSION_SUFFIXES + (IGV_SESSION_SUFFIX, JBROWSE_SESSION_SUFFIX, ".json"):
+        if name.lower().endswith(suf):
+            return name[: -len(suf)]
+    return Path(path).stem
+
+
+# Save session as: the formats offered, EditBrowser's own first (qian 2026-12-17)
+SAVE_FORMATS = (("EditBrowser session (*.ebsession)", SESSION_SUFFIX),
+                ("IGV session (*.xml)", IGV_SESSION_SUFFIX),
+                ("JBrowse 2 session (*.jbrowse)", JBROWSE_SESSION_SUFFIX))
+SAVE_FILTER = ";;".join(f for f, _s in SAVE_FORMATS)
+OPEN_FILTER = ("Session (*.ebsession *.ebgb *.rvgb *.xml *.jbrowse *.json *.txt);;All files (*)")
+
+
+def _server_address(p) -> bool:
+    """A file from the person's own server (sftp://), or the cached copy of one."""
+    if not p:
+        return False
+    from .sftp_files import is_sftp
+
+    if is_sftp(p):
+        return True
+    try:
+        from .web_files import is_web_path, url_of
+
+        return is_web_path(p) and is_sftp(url_of(p) or "")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def session_save_formats(reference, tracks, reference_url: str = "") -> tuple:
+    """The formats a session can be saved in (qian 2026-12-17: only those whose
+    program can open what it holds). IGV, JBrowse and UCSC cannot read files from
+    the person's own server (sftp://), so a session with any such file, genome or
+    track, is saved as an EditBrowser session only."""
+    items = [reference, reference_url]
+    for t in tracks or []:
+        d = t.to_json() if hasattr(t, "to_json") else t
+        if isinstance(d, dict):
+            items += [d.get("path"), d.get("url")]
+    if any(_server_address(str(x)) for x in items if x):
+        return SAVE_FORMATS[:1]
+    return SAVE_FORMATS
+
+
+def save_filter_for(formats) -> str:
+    return ";;".join(f for f, _s in formats)
+
+
+def with_session_suffix(path, chosen_filter: str = "", formats=None) -> Path:
+    """A name typed in Save session as, with the ending of the format chosen when it
+    has no session ending of its own."""
+    path = Path(path)
+    low = path.name.lower()
+    allowed = tuple(s for _f, s in (formats or SAVE_FORMATS)) + (OLD_SESSION_SUFFIX,)
+    if low.endswith(allowed):
+        return path
+    for suf in (IGV_SESSION_SUFFIX, JBROWSE_SESSION_SUFFIX):
+        if low.endswith(suf):            # a format this session cannot be saved in
+            return path.with_name(path.name[: -len(suf)] + SESSION_SUFFIX)
+    suffix = next((s for f, s in (formats or SAVE_FORMATS)
+                   if chosen_filter and f == chosen_filter), SESSION_SUFFIX)
+    return path.with_name(path.name + suffix)
 
 
 def is_session_path(path: Path) -> bool:
-    """A session file EditBrowser opens: ``.rvgb``, or an IGV session ``.xml``."""
+    """A session file EditBrowser opens: ``.ebsession`` (or an older ``.ebgb`` / ``.rvgb``), an IGV
+    session ``.xml``, or a JBrowse 2 session (``.jbrowse``, or a JBrowse ``.json``)."""
     path = Path(path)
     low = path.name.lower()
-    if low.endswith(SESSION_SUFFIX):
+    if low.endswith(SESSION_SUFFIXES) or low.endswith(JBROWSE_SESSION_SUFFIX):
         return True
     if low.endswith(IGV_SESSION_SUFFIX):
         from .igv_session import looks_like_igv_session
 
         return looks_like_igv_session(path)
+    if low.endswith(".json"):
+        from .jbrowse_session import looks_like_jbrowse_file
+
+        return looks_like_jbrowse_file(path)
     return False
 
 
 def load_session_data(path: Path) -> dict:
-    """A session file's own data, paths as written: the JSON of an older (or online)
-    ``.rvgb``, or the IGV session XML that local sessions are saved as. Raises OSError
-    or ValueError."""
+    """A session file's own data, paths as written: EditBrowser's JSON (.ebsession, .rvgb),
+    an IGV session (XML) or a JBrowse 2 session, told apart by what they hold. Raises
+    OSError or ValueError."""
     text = Path(path).read_text(encoding="utf-8")
     from . import igv_session as igv
 
@@ -5900,19 +5976,30 @@ def load_session_data(path: Path) -> dict:
         data = igv.from_igv_xml(text, Path(path))
     else:
         data = json.loads(text)
+        if isinstance(data, dict) and data.get("format") != SESSION_FORMAT:
+            from . import jbrowse_session as jbs
+
+            if jbs.looks_like_jbrowse(data):
+                data = jbs.from_jbrowse(text, Path(path))
     if not isinstance(data, dict):
         raise ValueError("not a session")
     return data
 
 
 def save_session_data(path: Path, data: dict) -> None:
-    """Write a session. A session whose genome is a local file (and any ``.xml``) is
-    written as an IGV session, so IGV opens it too, with all EditBrowser keeps inside
-    an element IGV skips; an online session (genome from the web) stays JSON."""
-    from . import igv_session as igv
+    """Write a session in the format its name says: ``.xml`` an IGV session,
+    ``.jbrowse`` (or ``.json``) a JBrowse 2 session, anything else EditBrowser's own
+    (.ebsession). IGV and JBrowse files carry the whole EditBrowser session in a part
+    those programs skip, so nothing is lost when EditBrowser opens them again."""
+    low = Path(path).name.lower()
+    if low.endswith(IGV_SESSION_SUFFIX):
+        from . import igv_session as igv
 
-    if Path(path).name.lower().endswith(IGV_SESSION_SUFFIX) or not igv._web_data(data):  # noqa: SLF001
         text = igv.to_igv_xml(data, session_path=Path(path))
+    elif low.endswith((JBROWSE_SESSION_SUFFIX, ".json")):
+        from . import jbrowse_session as jbs
+
+        text = jbs.to_jbrowse(data, session_path=Path(path))
     else:
         text = json.dumps(data, indent=1)
     tmp = Path(str(path) + ".saving")
@@ -5959,7 +6046,7 @@ def read_session(path: Path) -> dict:
 
 
 def session_path_for(reference: Path) -> Path:
-    """``<reference name>_browser.rvgb`` next to the reference (never overwrites)."""
+    """``<reference name>_browser.ebsession`` next to the reference (never overwrites)."""
     reference = Path(reference)
     base = reference.with_name(reference.name + "_browser")
     cand = Path(str(base) + SESSION_SUFFIX)

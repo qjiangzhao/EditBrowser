@@ -232,6 +232,8 @@ def to_igv_xml(data: dict, kind_for=None, session_path: Path | None = None) -> s
         settings = t.get("settings") if isinstance(t.get("settings"), dict) else {}
         url = str(t.get("url") or "")
         kind = None
+        if url.lower().startswith("sftp:"):
+            continue                  # a file on the person's server: IGV can't read it
         if online and url:
             where = url               # an online session: IGV opens it from the web
             kind = "web"

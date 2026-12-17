@@ -87,6 +87,16 @@ def _named_chip(chip, word: str, who: str, gap: str = " ") -> str:
     return head + who
 
 
+def _curated_end(name: str) -> str:
+    """The working copy ending of ``name`` (.gb_curated.gff3 or the old one); ""."""
+    from editbrowser.backends import gene_models as gm
+
+    for end in (gm.CURATED_SUFFIX, *gm.OLD_CURATED_SUFFIXES):
+        if name.endswith(end):
+            return end
+    return ""
+
+
 class TeamMore(TeamSafety):
     """Mixin of ``TeamMenu``: see the module."""
 
@@ -1768,12 +1778,12 @@ class TeamMore(TeamSafety):
         """The file "View and edit" opens for ``source``. The working copy that is
         there is used again, but one that belongs to a team is never opened without
         asking (qian 2026-11-30: an old team copy in the folder put the window into
-        that team). The question offers a new copy of your own; None: cancelled."""
+        that team). The question offers a new copy of your own, named by the user
+        (qian 2026-12-17: no automatic ".solo" name); None: cancelled."""
         source, target = Path(source), Path(target)
         team = self._team_copy(target)
         if team is None:
             return target
-        solo = self._solo_copy(source, target)
         user, remote = team
         box = QMessageBox(self.owner)
         box.setWindowTitle("Load annotation")
@@ -1782,15 +1792,15 @@ class TeamMore(TeamSafety):
             f"This folder already holds a working copy from team work (member "
             f"{user or '?'}, shared file {Path(remote).name}). Opening it continues "
             "in that team.\n\n"
-            f"To edit on your own, use a new copy, {solo.name}. The team copy is "
-            "not changed.")
+            "To edit on your own, make a new copy with another name. The team copy "
+            "is not changed.")
         own = box.addButton("Edit a new copy", QMessageBox.ButtonRole.AcceptRole)
         old = box.addButton("Open the team copy", QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
         got = box.clickedButton()
         if got is own:
-            return solo
+            return self.ask_copy_name(target)
         if got is old:
             return target
         return None
@@ -1810,19 +1820,94 @@ class TeamMore(TeamSafety):
             pass
         return None
 
-    def _solo_copy(self, source: Path, target: Path) -> Path:
-        """A working copy name beside ``target`` that is not a team's:
-        ann.gb_curated.gff3 gives ann.solo.gb_curated.gff3 (then solo2, solo3)."""
-        from editbrowser.backends.gene_models import curated_mark
+    @staticmethod
+    def copy_name_taken(path: Path) -> bool:
+        """A file, or a history database, already has this working copy's name."""
+        from editbrowser.backends import gene_models as gm
 
-        name = target.name
-        cut = curated_mark(name)
-        cut = cut if cut >= 0 else len(Path(name).stem)
-        for n in range(1, 100):
-            p = target.with_name(f"{name[:cut]}.solo{'' if n == 1 else n}{name[cut:]}")
-            if self._team_copy(p) is None:
+        return Path(path).exists() or gm.has_history(path)
+
+    @classmethod
+    def free_copy_name(cls, target: Path) -> Path:
+        """A free working copy name beside ``target``, filled in for the user:
+        ann.gb_curated.gff3 gives ann_2.gb_curated.gff3 (then _3, _4)."""
+        from editbrowser.backends import gene_models as gm
+
+        target = Path(target)
+        stem = gm.curated_stem(target.name)
+        n = 2
+        while True:
+            p = target.with_name(f"{stem}_{n}{gm.CURATED_SUFFIX}")
+            if not cls.copy_name_taken(p):
                 return p
-        return p
+            n += 1
+
+    @classmethod
+    def copy_path_for(cls, folder: Path, name: str) -> tuple[Path | None, str]:
+        """(the new copy's path, "") for the ``name`` typed, or (None, why not).
+        The curated ending is added when it is left out, so the file stays a
+        working copy; a name that is taken is refused (qian 2026-12-17)."""
+        from editbrowser.backends import gene_models as gm
+
+        name = name.strip()
+        if not name:
+            return None, "Type a name."
+        if name.startswith(".") or any(ch in name for ch in '/\\:*?"<>|'):
+            return None, 'A name can\'t start with a dot or hold / \\ : * ? " < > |'
+        if not gm.is_curated_name(name):
+            for end in (".gff3", ".gff"):
+                if name.lower().endswith(end):
+                    name = name[: -len(end)]
+                    break
+            name += gm.CURATED_SUFFIX
+        path = Path(folder) / name
+        if cls.copy_name_taken(path):
+            return None, f"{name} already exists. Choose another name."
+        return path, ""
+
+    def ask_copy_name(self, target: Path) -> Path | None:
+        """The name of a new working copy beside ``target``, asked in the app's own
+        dialog with a free name filled in. OK with a taken name shows why in red
+        and keeps the dialog open. None: cancelled."""
+        from PySide6.QtWidgets import QLineEdit
+
+        from editbrowser.widgets import dialogs
+
+        target = Path(target)
+        team = self
+
+        class _NameDialog(dialogs.InputDialog):
+            path = None
+
+            def accept(self) -> None:
+                path, why = team.copy_path_for(target.parent, self.field.text())
+                if path is None:
+                    self.warn.setText(why)
+                    self.warn.show()
+                    self.fit()
+                    return
+                self.path = path
+                super().accept()
+
+        suggest = self.free_copy_name(target).name
+        field = QLineEdit(suggest)
+        d = _NameDialog(self.owner, "New copy",
+                        "Name of your own copy. The team copy is not changed.", field)
+        d.warn = QLabel("", d)
+        d.warn.setObjectName("copyNameWarning")
+        d.warn.setWordWrap(True)
+        d.warn.setStyleSheet("color: #c0392b; font-size: 12px;")
+        d.warn.hide()
+        d.body.addWidget(d.warn)
+        field.setSelection(0, len(suggest) - len(_curated_end(suggest)))   # the stem
+        field.textEdited.connect(lambda _t: d.warn.hide())
+        field.returnPressed.connect(d.accept)
+        self._copy_name_dialog = d          # tests reach the open dialog here
+        ok = d.exec() == QDialog.DialogCode.Accepted
+        path = d.path if ok else None
+        self._copy_name_dialog = None
+        d.deleteLater()
+        return path
 
     def fill_copy_entries(self, menu, t, item) -> None:
         """Right-click on a gene of another GFF track: Copy to edit track (as a new

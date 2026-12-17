@@ -414,7 +414,7 @@ def test_open_dialog_and_hub_picker(server, qapp, tmp_path):
     note = wo.resolve([f"{base}/sig.bw"], "", lambda *_: None, lambda: False, wo.GENOME)
     assert not note.tracks and "Add tracks from the web" in note.notes[0]
     note = wo.resolve([f"{base}/g.fa.gz"], "x", lambda *_: None, lambda: False, wo.TRACKS)
-    assert not note.genome_url and "Open genome from the web" in note.notes[0]
+    assert not note.genome_url and "Open from the web" in note.notes[0]
     chosen = h.chosen()
     assert [t.name for t in chosen] == ["sig"]       # Hi-C and bigMaf are grey
     assert not [t for t in g.all_tracks() if t.name == "maf"][0].supported
@@ -427,7 +427,7 @@ def test_open_dialog_and_hub_picker(server, qapp, tmp_path):
     plan.position = "chr1:1000-2000"
     plan.tracks = [(f"{base}/sig.bw", {"label": "My signal", "color": "#0000ff"})]
     wo._open_genome_with_tracks(None, fa, plan)
-    sess = tmp_path / "H_browser.rvgb"      # a working session until saved
+    sess = tmp_path / "H_browser.ebsession"      # a working session until saved
     data = gt.read_session(sess)
     assert data["tracks"][0]["path"] == f"{base}/sig.bw" and data["locus"] == "chr1:1000-2000"
     t = gt.open_track(Path(data["tracks"][0]["path"]), settings=data["tracks"][0]["settings"])
@@ -1116,7 +1116,7 @@ def test_online_sessions_live_outside_the_cache(server, qapp, tmp_path):
         wo._open_genome_with_tracks(_Win, fa, plan)
         work = got[0]
         # opening is not saving (qian 2026-12-09): a working session, not listed
-        assert work == tmp_path / "online" / "My web genome_browser.rvgb"
+        assert work == tmp_path / "online" / "My web genome_browser.ebsession"
         assert gbw.is_working_session(work) and wsx.is_online_session(work)
         wsx.hide_earlier_auto_sessions()
         assert gbw.is_working_session(earlier) and earlier.is_file()
@@ -1243,7 +1243,7 @@ def test_ucsc_session_brings_genome_place_and_track_files(server, qapp, tmp_path
     assert plan2.genome_url == plan.genome_url and plan2.session_name == "ucsc settings"
     # Add tracks points a session to Open genome; hgsid links stay refused
     p3 = wo.resolve([link], "x", lambda *_: None, lambda: False, wo.TRACKS)
-    assert not p3.tracks and "Open genome from the web" in p3.notes[0]
+    assert not p3.tracks and "Open from the web" in p3.notes[0]
     p4 = wo.resolve(["https://genome.ucsc.edu/cgi-bin/hgTracks?hgsid=1_x"], "",
                     lambda *_: None, lambda: False, wo.GENOME)
     assert "hgsid" in p4.notes[0]
@@ -1646,7 +1646,10 @@ def test_available_genomes_table(qapp, monkeypatch):
     d._open()                                             # noqa: SLF001
     assert d.picked.key == "GCF_034140825.1"
     d2 = gf.AvailableGenomesDialog(None)
-    assert d2.group.currentData() == "favourites" and d2.model.rows[0].key == "hg19"
+    # opens on the list used last time (qian 2026-12-17)
+    assert d2.group.currentData() == "plants"
+    d2.group.setCurrentIndex(d2.group.findData("favourites"))
+    assert d2.model.rows[0].key == "hg19"
     n = len(cgm.genome_list())
     assert gf.add_common_card(entries[0]) is None          # hg38 is a card already
     assert len(cgm.genome_list()) == n
@@ -2182,7 +2185,7 @@ def test_edit_an_online_gene_track(qapp, server, tmp_path, monkeypatch):
                  [("chr1", 100, 200, "r1", "0", "+")], "", 6)
     fa = tmp_path / "g.fa"
     fa.write_text(">chr1\n" + "A" * 10000 + "\n>chr2\n" + "C" * 40000 + "\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [])
     panel = cv.ContigViewPanel(session)
     panel.show()
@@ -2503,7 +2506,7 @@ def test_genome_labels_tell_twins_apart(tmp_path):
 
     a, b = tmp_path / "x" / "d.2bit", tmp_path / "y" / "d.2bit"
     assert gbw._genome_labels([a, b]) == ["d.2bit (x)", "d.2bit (y)"]
-    s1, s2 = tmp_path / "d.2bit_browser.rvgb", tmp_path / "zebrafish.rvgb"
+    s1, s2 = tmp_path / "d.2bit_browser.ebsession", tmp_path / "zebrafish.rvgb"
     assert gbw._genome_labels([a, a], [s1, s2]) == ["d.2bit", "d.2bit (zebrafish)"]
     assert gbw._genome_labels([a, a], [s1, s1]) == ["d.2bit", "d.2bit (2)"]
 

@@ -37,6 +37,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from editbrowser.widgets.side_tab_icons import draw_tab_glyph, tab_color, tab_glyph
+
 BOOKMARK_COLORS = ("#d9534f", "#6f5bd3", "#2a9d8f", "#e08a2c", "#3d7be0")
 MAX_RECENT = 12
 MAX_HISTORY = 100
@@ -1160,6 +1162,8 @@ SIDE_TAB_EDGE = "#c8c8c8"       # RepeatViewer's colours
 SIDE_TAB_ON = "#3d6ea8"
 SIDE_TAB_ON_EDGE = "#335c8c"
 SIDE_TAB_TEXT = "#212121"
+SIDE_TAB_ICON = 12        # an upright icon at the foot of each tab (qian 2026-12-17)
+SIDE_TAB_ICON_GAP = 3     # between the icon and the name
 
 
 class _SideTabs(QWidget):
@@ -1174,6 +1178,8 @@ class _SideTabs(QWidget):
         self.names = list(names)
         self.hints: list[str] = [""] * len(self.names)
         self.keys: list[str] = [""] * len(self.names)     # shown after the hint
+        # an icon under each name, upright, so the tabs are told apart at a glance
+        self.glyphs: list[str] = [tab_glyph(n) for n in self.names]
         self.current = 0
         self.hidden: set[int] = set()      # tabs not shown now (no room taken)
         self._wheel = 0
@@ -1189,7 +1195,16 @@ class _SideTabs(QWidget):
         f.setBold(bold)
         return f
 
-    def _rects(self) -> list[QRectF]:
+    def _rects(self, icons: bool | None = None) -> list[QRectF]:
+        """The tabs' rectangles. With icons each tab is longer by the icon; when the
+        strip is too short for that (a low window) the icons are left out, so they
+        never make the window's minimum height grow."""
+        if icons is None:
+            r = self._rects(True)
+            shown = [x for x in r if not x.isEmpty()]
+            if not shown or shown[-1].bottom() + 4 <= self.height():
+                return r
+            return self._rects(False)
         fm = QFontMetrics(self._tab_font(True, smaller=1.0))
         y, out = 2.0, []                   # close under the line above
         for i, name in enumerate(self.names):
@@ -1197,12 +1212,14 @@ class _SideTabs(QWidget):
                 out.append(QRectF())       # empty: never hit, never drawn
                 continue
             h = fm.horizontalAdvance(name) + 12
+            if icons and i < len(self.glyphs) and self.glyphs[i]:
+                h += SIDE_TAB_ICON + SIDE_TAB_ICON_GAP
             out.append(QRectF(SIDE_TAB_X, y, SIDE_TAB_W, h))
             y += h + 2.5
         return out
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
-        r = [x for x in self._rects() if not x.isEmpty()]
+        r = [x for x in self._rects(False) if not x.isEmpty()]   # icons need no room
         return QSize(SIDE_TAB_W + 6, int(r[-1].bottom()) + 4 if r else 0)
 
     def set_current(self, i: int) -> None:
@@ -1270,7 +1287,9 @@ class _SideTabs(QWidget):
         text = pal.color(pal.ColorRole.WindowText) if dark else QColor(SIDE_TAB_TEXT)
         p.setPen(QPen(edge, 0.5))
         p.drawLine(QPointF(0.25, 0), QPointF(0.25, self.height()))
-        for i, (name, r) in enumerate(zip(self.names, self._rects())):
+        rects = self._rects()
+        with_icons = rects == self._rects(True)
+        for i, (name, r) in enumerate(zip(self.names, rects)):
             if r.isEmpty():
                 continue
             on = i == self.current and not getattr(self, "folded", False)
@@ -1280,7 +1299,16 @@ class _SideTabs(QWidget):
             radius = 5.0
             p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
             p.setFont(self._tab_font(on))
-            p.setPen(QColor("white") if on else text)
+            ink = QColor("white") if on else text
+            p.setPen(ink)
+            glyph = self.glyphs[i] if with_icons and i < len(self.glyphs) else ""
+            if glyph:
+                # the icon sits at the foot (where the name starts), upright
+                s = float(SIDE_TAB_ICON)
+                icon = QRectF(r.center().x() - s / 2, r.bottom() - 6.0 - s, s, s)
+                draw_tab_glyph(p, glyph, icon,
+                               ink if on else tab_color(glyph, dark, ink))
+                r = r.adjusted(0, 0, 0, -(s + SIDE_TAB_ICON_GAP))
             p.save()
             p.translate(r.center())
             p.rotate(-90)

@@ -77,7 +77,7 @@ def test_export_proteins_still_works_and_the_menu_has_no_interproscan(qapp, tmp_
                    "chr1\t.\tmRNA\t51\t300\t.\t+\t.\tID=t1;Parent=g1\n"
                    "chr1\t.\texon\t51\t300\t.\t+\t.\tParent=t1\n"
                    f"chr1\t.\tCDS\t101\t{100 + len(_CODONS)}\t.\t+\t0\tParent=t1\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "name": "ann.gff3", "settings": {}}])
     panel = cv.ContigViewPanel(session)
     panel.resize(1200, 700)

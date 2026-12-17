@@ -22,7 +22,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QPushButton, QSizePolicy
 
-GLYPHS = ("select", "fit", "mark", "copy_pos", "image", "dotplot", "split", "done")
+GLYPHS = ("select", "fit", "mark", "copy_pos", "image", "dotplot", "split", "web",
+          "done")
 
 
 def draw_toolbar_glyph(painter: QPainter, glyph: str, rect: QRectF, color: QColor) -> None:
@@ -123,6 +124,14 @@ def draw_toolbar_glyph(painter: QPainter, glyph: str, rect: QRectF, color: QColo
         painter.drawRoundedRect(QRectF(1, 2, 14, 12), 1.5, 1.5)
         painter.drawLine(QPointF(8, 2), QPointF(8, 14))
         painter.drawLine(QPointF(1, 5), QPointF(15, 5))
+    elif g == "web":
+        # a globe: Open from the web (genomes and tracks by address, or from your
+        # own server; qian 2026-12-17)
+        painter.drawEllipse(QRectF(1.5, 1.5, 13, 13))
+        painter.drawEllipse(QRectF(5, 1.5, 6, 13))
+        painter.drawLine(QPointF(1.8, 8), QPointF(14.2, 8))
+        painter.drawLine(QPointF(3, 4.6), QPointF(13, 4.6))
+        painter.drawLine(QPointF(3, 11.4), QPointF(13, 11.4))
     elif g == "done":
         # a tick: shown for a moment after Copy position
         tick = QPainterPath()

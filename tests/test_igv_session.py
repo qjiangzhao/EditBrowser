@@ -45,9 +45,9 @@ def _resources(root: ET.Element) -> list[str]:
     return [r.get("path") for r in root.iter("Resource")]
 
 
-def test_local_session_is_an_igv_session_with_only_files_igv_loads(tmp_path):
+def test_an_xml_session_is_an_igv_session_with_only_files_igv_loads(tmp_path):
     f = _files(tmp_path)
-    s = tmp_path / "work.rvgb"
+    s = tmp_path / "work.xml"
     bms = [{"name": "Gene A", "chrom": "chr1", "start": 2, "end": 8, "note": "check",
             "color": "#e74c3c"}]
     gt.write_session(s, tmp_path / "g.fa", _tracks(f), "chr1:1-10",
@@ -88,7 +88,7 @@ def test_local_session_is_an_igv_session_with_only_files_igv_loads(tmp_path):
 
 def test_names_with_cdata_end_and_quotes_survive(tmp_path):
     f = _files(tmp_path)
-    s = tmp_path / "odd.rvgb"
+    s = tmp_path / "odd.xml"
     tracks = [{"path": str(f["gff"]), "name": 'a "b" <c> ]]> & d', "settings": {}}]
     gt.write_session(s, tmp_path / "g.fa", tracks, "")
     ET.fromstring(s.read_text())
@@ -104,7 +104,7 @@ def test_online_session_stays_json(tmp_path):
     assert json.loads(s.read_text())["reference_url"].endswith("hg38.2bit")
 
 
-def test_old_json_session_opens_and_becomes_igv_on_save(tmp_path):
+def test_old_rvgb_session_opens_and_stays_editbrowser_json(tmp_path):
     f = _files(tmp_path)
     s = tmp_path / "old.rvgb"
     s.write_text(json.dumps({"format": gt.SESSION_FORMAT, "version": 1,
@@ -115,7 +115,7 @@ def test_old_json_session_opens_and_becomes_igv_on_save(tmp_path):
     assert gt.is_session_path(s)
     assert gt.read_session(s)["tracks"][0]["name"] == "bw"
     gt.write_session(s, tmp_path / "g.fa", gt.read_session(s)["tracks"], "chr1:1-5")
-    assert s.read_text().startswith("<?xml")
+    assert json.loads(s.read_text())["format"] == gt.SESSION_FORMAT
     assert gt.read_session(s)["bookmarks"][0]["name"] == "x"     # kept from the file
 
 
@@ -303,3 +303,133 @@ def test_open_session_hands_a_ucsc_session_file_to_the_ucsc_reader(qapp, tmp_pat
     got.clear()
     assert gbw.GenomeBrowserWindow.open_genome_in(win, u) is None     # dropped
     assert got == [u]
+
+
+# ---------------------------------------------------- .ebsession and JBrowse 2 (2026-12-17)
+
+def test_default_session_is_ebgb_json_and_old_rvgb_still_opens(tmp_path):
+    f = _files(tmp_path)
+    assert gt.SESSION_SUFFIX == ".ebsession"
+    assert gt.session_path_for(tmp_path / "g.fa").name == "g.fa_browser.ebsession"
+    s = tmp_path / "mine.ebsession"
+    gt.write_session(s, tmp_path / "g.fa", [{"path": str(f["bw"]), "name": "bw"}], "chr1:1-5")
+    assert json.loads(s.read_text())["format"] == gt.SESSION_FORMAT
+    assert gt.is_session_path(s) and gt.is_session_path(tmp_path / "old.rvgb")
+    assert gt.with_session_suffix(tmp_path / "x") == tmp_path / "x.ebsession"
+    assert gt.with_session_suffix(tmp_path / "x", "IGV session (*.xml)").name == "x.xml"
+    assert gt.with_session_suffix(tmp_path / "x", "JBrowse 2 session (*.jbrowse)").name \
+        == "x.jbrowse"
+
+
+def test_server_files_only_save_as_editbrowser(tmp_path):
+    f = _files(tmp_path)
+    local = [{"path": str(f["bw"]), "name": "bw"}]
+    assert len(gt.session_save_formats(tmp_path / "g.fa", local)) == 3
+    server = local + [{"path": "/cache/x.bam", "url": "sftp://me@hpc/data/x.bam"}]
+    only = gt.session_save_formats(tmp_path / "g.fa", server)
+    assert [s for _f, s in only] == [".ebsession"]
+    # a typed .xml becomes .ebsession when IGV could not open the session
+    assert gt.with_session_suffix(tmp_path / "x.xml", "", only).name == "x.ebsession"
+    assert gt.session_save_formats("sftp://me@hpc/g.fa", []) == only
+
+
+def test_jbrowse_session_round_trip(tmp_path):
+    from editbrowser.backends import jbrowse_session as jbs
+
+    f = _files(tmp_path)
+    (tmp_path / "g.fa.fai").write_text("chr1\t10\t6\t10\t11\n")
+    s = tmp_path / "s.jbrowse"
+    bms = [{"name": "A", "chrom": "chr1", "start": 2, "end": 8}]
+    gt.write_session(s, tmp_path / "g.fa", _tracks(f), "chr1:1-10", {"bookmarks": bms})
+    raw = json.loads(s.read_text())
+    asm = raw["assemblies"][0]
+    assert asm["name"] == "g"
+    assert asm["sequence"]["adapter"] == {
+        "type": "IndexedFastaAdapter",
+        "fastaLocation": {"uri": "g.fa", "locationType": "UriLocation"},
+        "faiLocation": {"uri": "g.fa.fai", "locationType": "UriLocation"}}
+    kinds = [(t["type"], t["adapter"]["type"]) for t in raw["tracks"]]
+    # JBrowse reads files from the web too, so the web bigWig goes in by its address
+    assert kinds == [("FeatureTrack", "Gff3Adapter"), ("QuantitativeTrack", "BigWigAdapter"),
+                     ("AlignmentsTrack", "BamAdapter"), ("QuantitativeTrack", "BigWigAdapter")]
+    assert raw["tracks"][3]["adapter"]["bigWigLocation"]["uri"] == "https://example.org/x.bw"
+    bam = raw["tracks"][2]["adapter"]
+    assert bam["index"] == {"location": {"uri": "reads.bam.bai",
+                                         "locationType": "UriLocation"}, "indexType": "BAI"}
+    view = raw["defaultSession"]["views"][0]
+    assert view["type"] == "LinearGenomeView" and view["init"]["loc"] == "chr1:1-10"
+    # the hidden BAM is configured but not opened
+    assert view["init"]["tracks"] == [raw["tracks"][i]["trackId"] for i in (0, 1, 3)]
+    assert view["init"]["highlight"] == ["chr1:3-8"]
+    assert raw["editbrowser"]["bookmarks"] == bms
+    back = gt.read_session(s)
+    assert [t["name"] for t in back["tracks"]] == [t["name"] for t in _tracks(f)]
+    assert gt.is_session_path(s)
+    assert jbs.looks_like_jbrowse(raw)
+
+
+def test_opens_a_jbrowse_config_and_a_session_export(tmp_path):
+    (tmp_path / "g.fa").write_text(">chr1\nACGTACGTAC\n")
+    (tmp_path / "g.fa.fai").write_text("chr1\t10\t6\t10\t11\n")
+    (tmp_path / "a.gff3").write_text("##gff-version 3\n")
+    cfg = {"assemblies": [{"name": "g", "sequence": {
+        "type": "ReferenceSequenceTrack", "trackId": "g-ref",
+        "adapter": {"type": "IndexedFastaAdapter",
+                    "fastaLocation": {"uri": "g.fa"}, "faiLocation": {"uri": "g.fa.fai"}}}}],
+           "tracks": [{"type": "FeatureTrack", "trackId": "genes", "name": "Genes",
+                       "assemblyNames": ["g"],
+                       "adapter": {"type": "Gff3Adapter", "gffLocation": {"uri": "a.gff3"}}},
+                      {"type": "QuantitativeTrack", "trackId": "web", "name": "Web",
+                       "assemblyNames": ["g"], "adapter": {
+                           "type": "BigWigAdapter",
+                           "bigWigLocation": {"uri": "https://example.org/x.bw"}}}],
+           "defaultSession": {"name": "s", "views": [{"type": "LinearGenomeView", "init": {
+               "assembly": "g", "loc": "chr1:2-9", "tracks": ["web", "genes"]}}]}}
+    c = tmp_path / "config.json"
+    c.write_text(json.dumps(cfg))
+    assert gt.is_session_path(c)
+    data = gt.read_session(c)
+    assert data["reference"] == str(tmp_path / "g.fa") and data["locus"] == "chr1:2-9"
+    assert [t["name"] for t in data["tracks"]] == ["Web", "Genes"]
+    assert data["tracks"][0]["path"] == "https://example.org/x.bw"
+    # a JBrowse Web export: {"session": {...}} with session assemblies / tracks
+    exp = {"session": {"name": "x", "sessionAssemblies": cfg["assemblies"],
+                       "sessionTracks": cfg["tracks"][:1],
+                       "views": [{"type": "LinearGenomeView",
+                                  "displayedRegions": [{"assemblyName": "g", "refName": "chr1",
+                                                        "start": 0, "end": 10}],
+                                  "offsetPx": 2, "bpPerPx": 0.5,
+                                  "tracks": [{"type": "FeatureTrack",
+                                              "configuration": "genes"}]}]}}
+    e = tmp_path / "export.json"
+    e.write_text(json.dumps(exp))
+    got = gt.read_session(e)
+    assert [t["name"] for t in got["tracks"]] == ["Genes"]
+    assert got["locus"].startswith("chr1:2-")
+    other = tmp_path / "package.json"
+    other.write_text('{"name": "x"}')
+    assert not gt.is_session_path(other)
+
+
+def test_save_as_window_has_format_path_and_browse(qapp, tmp_path, monkeypatch):
+    """Format and file in the app's own window (qian 2026-12-17); every format
+    listed, those that cannot hold the session grey."""
+    from editbrowser.widgets import session_format as sf
+
+    start = tmp_path / "g.fa_session.ebsession"
+    d = sf.SaveSessionDialog(None, gt.SAVE_FORMATS, start)
+    assert [d.box.itemData(i) for i in range(d.box.count())] == [
+        ".ebsession", ".xml", ".jbrowse"]
+    assert d.field.text() == str(start)
+    d.box.setCurrentIndex(1)                       # IGV: the ending follows
+    assert d.path() == tmp_path / "g.fa_session.xml"
+    monkeypatch.setattr(sf.QFileDialog, "getSaveFileName",
+                        lambda *a, **k: (str(tmp_path / "picked"), ""))
+    d._browse()
+    assert d.path() == tmp_path / "picked.xml"
+    d.deleteLater()
+    one = sf.SaveSessionDialog(None, gt.SAVE_FORMATS[:1], start)
+    assert [one.box.model().item(i).isEnabled() for i in range(3)] == [True, False, False]
+    assert one.path() == start
+    one.deleteLater()
+    assert gt.is_session_path(tmp_path / "today.ebgb")     # saved before the rename

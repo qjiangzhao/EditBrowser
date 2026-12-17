@@ -387,6 +387,9 @@ class _GenomeModel(QAbstractTableModel):
         self.dataChanged.emit(i, i)
 
 
+LAST_GROUP_KEY = "web/genomes_last_group"   # the list picked last in Browse genomes
+
+
 class AvailableGenomesDialog(Dialog):
     """Every genome UCSC offers, as a table to scroll or search: a group to show
     (Favourites, UCSC's browser genomes, a GenArk clade, all), a star per genome
@@ -502,8 +505,14 @@ class AvailableGenomesDialog(Dialog):
         self.group.clear()
         for g in gc.groups(_entries or []):
             self.group.addItem(gc.group_label(g), g)
-        # favourites when there are some, else UCSC's own genomes
+        # the list used last time (qian 2026-12-17); at first favourites when
+        # there are some, else UCSC's own genomes
+        from PySide6.QtCore import QSettings
+
         start = gc.FAVOURITES if favourites() else gc.UCSC_GROUP
+        last = QSettings().value(LAST_GROUP_KEY, "")
+        if last and self.group.findData(last) >= 0:
+            start = last
         k = self.group.findData(start)
         self.group.setCurrentIndex(k if k >= 0 else 0)
         self.group.blockSignals(False)
@@ -517,6 +526,9 @@ class AvailableGenomesDialog(Dialog):
                 self.status.setStyleSheet("color: #c0392b; font-size: 11px;")
                 return
             group = self.group.currentData() or gc.ALL
+            from PySide6.QtCore import QSettings
+
+            QSettings().setValue(LAST_GROUP_KEY, group)
             rows = gc.in_group(_entries, group, favourites())
             text = self.search.text().strip()
             if text:

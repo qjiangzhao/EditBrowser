@@ -153,7 +153,7 @@ def test_card_shows_the_protein_line_and_warning(qapp, tmp_path):
                    "chr1\t.\texon\t1401\t1600\t.\t+\t.\tParent=t1\n"
                    "chr1\t.\tCDS\t1101\t1200\t.\t+\t0\tParent=t1\n"
                    "chr1\t.\tCDS\t1401\t1504\t.\t+\t2\tParent=t1\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "name": "ann.gff3", "settings": {}}])
     panel = cv.ContigViewPanel(session)
     panel.resize(1200, 700)

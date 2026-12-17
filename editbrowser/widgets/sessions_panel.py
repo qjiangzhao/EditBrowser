@@ -110,7 +110,7 @@ class SessionsPanel(QWidget):
         self.store.clicked.connect(lambda: self.storeRequested.emit(None))
         self.load = QPushButton("Open…", self)
         self._hints.bind(self.load, "Open a session",
-                         "Open a saved session (.rvgb, or an IGV session .xml)",
+                         "Open a saved session of EditBrowser, IGV, JBrowse 2 or UCSC",
                          compact=False)
         self.load.clicked.connect(lambda: self.loadRequested.emit(None))
         # the same buttons as the rest of the side panel: all alike, none in colour
@@ -462,8 +462,7 @@ class SessionsPanel(QWidget):
 
         path = Path(path)
         if name is None:
-            stem = path.name[:-len(gt.SESSION_SUFFIX)] if path.name.endswith(
-                gt.SESSION_SUFFIX) else path.stem
+            stem = gt.session_stem(path)
             from editbrowser.widgets.dialogs import ask_text
 
             name, ok = ask_text(self, "Rename session", "Name", stem, width=480)
@@ -472,8 +471,7 @@ class SessionsPanel(QWidget):
         name = (name or "").strip()
         if not name or "/" in name or "\\" in name:
             return None
-        keep = path.suffix if path.suffix.lower() == gt.IGV_SESSION_SUFFIX \
-            else gt.SESSION_SUFFIX
+        keep = path.name[len(gt.session_stem(path)):] or gt.SESSION_SUFFIX
         if not name.lower().endswith(keep.lower()):
             name += keep
         target = path.with_name(name)

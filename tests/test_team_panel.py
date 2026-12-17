@@ -1433,7 +1433,6 @@ def test_view_and_edit_asks_before_opening_a_team_copy(qapp, tmp_path, monkeypat
     """qian 2026-11-30: "View and edit" on an annotation whose working copy in the
     folder was left by team work must not put the window into that team unasked: it
     asks, and offers a new copy of your own."""
-    from editbrowser.backends import gene_models as gm
     from editbrowser.widgets import team_more
 
     bob, alice, said, shared = _two(qapp, tmp_path, monkeypatch)
@@ -1454,13 +1453,69 @@ def test_view_and_edit_asks_before_opening_a_team_copy(qapp, tmp_path, monkeypat
     assert "belongs to a team" in box.text() and "Alice" in box.informativeText()
     texts = [b.text() for b in box.buttons()]
     assert "Edit a new copy" in texts and "Open the team copy" in texts
-    solo = team._solo_copy(mine, mine)
-    assert solo.parent == mine.parent and ".solo." in solo.name and not solo.exists()
-    assert gm.curated_path(solo) == solo                # still a working copy name
-    for want, out in (("Edit a new copy", solo), ("Open the team copy", mine)):
+    assert "another name" in box.informativeText() and "solo" not in box.informativeText()
+    named = mine.with_name("mine.gb_curated.gff3")
+    monkeypatch.setattr(team, "ask_copy_name", lambda target: named)
+    for want, out in (("Edit a new copy", named), ("Open the team copy", mine)):
         monkeypatch.setattr(team_more.QMessageBox, "clickedButton", lambda b, w=want: next(
             x for x in b.buttons() if x.text() == w))
         assert team.edit_copy(mine, mine) == out
+
+
+def test_a_new_copy_asks_for_a_free_name(qapp, tmp_path):
+    """qian 2026-12-17: no ".solo" added to the file name. A new copy beside a
+    curated copy asks for a name, fills in a free one, keeps the curated ending
+    and refuses a name that already exists."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QLabel, QWidget
+
+    from editbrowser.backends import gene_models as gm
+    from editbrowser.widgets.team_more import TeamMore
+
+    old = tmp_path / "ann.curated.gff3"                 # a copy made before 5 Dec
+    old.write_text("##gff-version 3\n")
+    taken = tmp_path / "ann_2.gb_curated.gff3"
+    taken.write_text("##gff-version 3\n")
+    assert TeamMore.free_copy_name(old) == tmp_path / "ann_3.gb_curated.gff3"
+    assert TeamMore.copy_path_for(tmp_path, "mine") == (
+        tmp_path / "mine.gb_curated.gff3", "")
+    assert TeamMore.copy_path_for(tmp_path, "mine.gff3")[0].name == "mine.gb_curated.gff3"
+    assert TeamMore.copy_path_for(tmp_path, "x.curated.gff3")[0].name == "x.curated.gff3"
+    for bad in ("", "  ", "a/b", ".hidden", "ann_2", "ann.curated.gff3"):
+        path, why = TeamMore.copy_path_for(tmp_path, bad)
+        assert path is None and why, bad
+    assert "already exists" in TeamMore.copy_path_for(tmp_path, "ann_2")[1]
+    assert gm.is_curated_name(TeamMore.free_copy_name(old))
+    # an old ".solo" copy is still a working copy
+    assert gm.is_working_copy(tmp_path / "ann.solo.gb_curated.gff3")
+
+    team = TeamMore.__new__(TeamMore)
+    team.owner = QWidget()
+    seen = []
+
+    def answer(steps):
+        d = team._copy_name_dialog
+        if d is None:
+            QTimer.singleShot(20, lambda: answer(steps))
+            return
+        warn = d.findChild(QLabel, "copyNameWarning")
+        what = steps.pop(0)
+        if what is None:
+            seen.append((d.field.text(), d.field.selectedText()))
+            d.reject()
+            return
+        d.field.setText(what)
+        d.accept()
+        seen.append(warn.isVisible() and warn.text())
+        if steps:
+            QTimer.singleShot(0, lambda: answer(steps))
+
+    QTimer.singleShot(0, lambda: answer([None]))
+    assert team.ask_copy_name(old) is None              # Cancel: nothing made
+    assert seen.pop(0) == ("ann_3.gb_curated.gff3", "ann_3")
+    QTimer.singleShot(0, lambda: answer(["ann_2", "mine"]))
+    assert team.ask_copy_name(old) == tmp_path / "mine.gb_curated.gff3"
+    assert "already exists" in seen[0] and not seen[1]
 
 
 def test_the_team_tab_has_no_number_outside_a_team(qapp, tmp_path, monkeypatch):

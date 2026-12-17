@@ -134,7 +134,7 @@ def test_tools_menu_has_samtools(qapp, tmp_path):
     fasta.write_text(">c1\n" + ("A" * 200) + "\n")
     from editbrowser.widgets.genome_browser_window import GenomeBrowserWindow
 
-    win = GenomeBrowserWindow(tmp_path / "ref.fa_browser.rvgb", fasta)
+    win = GenomeBrowserWindow(tmp_path / "ref.fa_browser.ebsession", fasta)
     try:
         titles = [a.text().replace("&", "") for a in win.menuBar().actions()]
         assert titles.index("Tools") == titles.index("Help") - 1   # last before Help

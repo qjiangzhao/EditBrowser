@@ -55,7 +55,7 @@ def browser(qapp, tmp_path):
                    "chr1\t.\tgene\t3001\t3500\t.\t-\t.\tID=g2\n"
                    "chr1\t.\tmRNA\t3001\t3500\t.\t-\t.\tID=t2;Parent=g2\n"
                    "chr1\t.\texon\t3001\t3500\t.\t-\t.\tParent=t2\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "name": "ann.gff3", "settings": {}}])
     panel = cv.ContigViewPanel(session)
     panel.resize(1200, 700)
@@ -348,7 +348,7 @@ def test_saved_on_close_and_back_in_the_session(qapp, browser, tmp_path):
     assert not t.doc.unsaved
     assert gm.GeneDocument(t.path, journal=False).find("t1")[1].exons == [(1400, 1600)]
     assert len(gm.GeneDocument(tmp_path / "ann.gff3", journal=False).find("t1")[1].exons) == 2
-    panel = cv.ContigViewPanel(tmp_path / "g.fa_browser.rvgb")
+    panel = cv.ContigViewPanel(tmp_path / "g.fa_browser.ebsession")
     panel.resize(1000, 600)
     panel.show()
     _wait(qapp, panel, 2)
@@ -395,7 +395,7 @@ def test_shortcut_keys_are_set(browser):
 def test_window_has_one_curation_menu(qapp, browser, tmp_path):
     from editbrowser.widgets.genome_browser_window import GenomeBrowserWindow
 
-    win = GenomeBrowserWindow(tmp_path / "g.fa_browser.rvgb", tmp_path / "g.fa")
+    win = GenomeBrowserWindow(tmp_path / "g.fa_browser.ebsession", tmp_path / "g.fa")
     # Genes and Curation in one menu (qian 2026-11-29), where Genes was
     bar = [a.text() for a in win.menuBar().actions()]
     assert "&Genes" not in bar and "&Curation" not in bar
@@ -742,7 +742,7 @@ def test_click_switches_isoform_even_on_green_guide(qapp, browser, tmp_path):
         "chr1\t.\tmRNA\t201\t900\t.\t+\t.\tID=t2;Parent=g1;Name=T2\n"
         "chr1\t.\texon\t201\t300\t.\t+\t.\tParent=t2\n"
         "chr1\t.\texon\t701\t900\t.\t+\t.\tParent=t2\n")
-    session = tmp_path / "iso.fa_browser.rvgb"
+    session = tmp_path / "iso.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "settings": {"editable": True}}])
     panel = cv.ContigViewPanel(session)
     panel.resize(1200, 700)
@@ -2429,7 +2429,7 @@ def test_curate_page_says_how_to_start_without_an_editing_track(qapp, tmp_path):
     ann.write_text("chr1\t.\tgene\t101\t600\t.\t+\t.\tID=g1\n"
                    "chr1\t.\tmRNA\t101\t600\t.\t+\t.\tID=t1;Parent=g1\n"
                    "chr1\t.\texon\t101\t600\t.\t+\t.\tParent=t1\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "name": "ann.gff3", "settings": {}}])
     panel = cv.ContigViewPanel(session)
     panel.resize(1200, 700)

@@ -12,7 +12,7 @@ from editbrowser import __version__
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="editbrowser", description=__doc__)
     parser.add_argument("file", nargs="?", type=Path,
-                        help="reference FASTA or browser session (.rvgb, or IGV .xml)")
+                        help="reference FASTA or session (.ebsession, .rvgb, IGV .xml, JBrowse .jbrowse)")
     parser.add_argument("--version", action="version", version=f"EditBrowser {__version__}")
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
 

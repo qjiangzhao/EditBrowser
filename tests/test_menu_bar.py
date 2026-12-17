@@ -30,7 +30,7 @@ def win(qapp, tmp_path):
                    "chr1\t.\tmRNA\t1001\t1600\t.\t+\t.\tID=t1;Parent=g1\n"
                    "chr1\t.\texon\t1001\t1200\t.\t+\t.\tParent=t1\n"
                    "chr1\t.\texon\t1401\t1600\t.\t+\t.\tParent=t1\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [{"path": str(ann), "name": "ann.gff3", "settings": {}}])
     w = GenomeBrowserWindow(session, fa)
     w.resize(1300, 800)

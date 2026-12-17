@@ -886,7 +886,7 @@ def test_genome_menu_lists_recent_genomes(qapp, genome):
     assert acts[-1].isChecked()
     acts[0].trigger()
     acts[-1].trigger()
-    # a genome's working session (<fasta>_browser.rvgb) opens as the genome alone:
+    # a genome's working session (<fasta>_browser.ebsession) opens as the genome alone:
     # a session loads only when it is chosen in Sessions (qian, 2026-11-19)
     assert asked == [None, genome]
     # the genome is a drop-down chip right after Back / Forward, before the sequence
@@ -2140,7 +2140,7 @@ def test_browser_saves_and_opens_sessions_and_has_a_bookmarks_menu(
     # Save Session…: tracks, heights, the place and the bookmarks in a new file
     win.panel.canvas.set_track_height(0, 77)
     out = win.save_session_as(str(tmp_path / "mine"))
-    assert out == tmp_path / "mine.rvgb" and win.session == out
+    assert out == tmp_path / "mine.ebsession" and win.session == out
     data = gt.read_session(out)
     assert data["reference"] == str(genome)
     assert data["tracks"][0]["settings"]["height"] == 77
@@ -3498,8 +3498,13 @@ def test_more_rows_mark_expands_here_until_the_view_moves(qapp, tmp_path):
     c = panel.canvas
     t = c.tracks[0]
     c.show_range(50, 250)
-    qapp.processEvents()
-    panel.grab()
+    end = time.monotonic() + 10                 # reads are laid out in the background:
+    while True:                                 # on a busy machine that takes longer
+        qapp.processEvents()
+        panel.grab()
+        if c._hidden_rows(t) > 0 or time.monotonic() > end:
+            break
+        time.sleep(0.05)
     assert c._hidden_rows(t) > 0
     r = c._more_marks[id(t)]
     v = c.verticalScrollBar().value()

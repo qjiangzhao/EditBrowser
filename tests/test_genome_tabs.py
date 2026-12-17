@@ -31,7 +31,7 @@ def _wait(qapp, cond, ms: int = 4000) -> bool:
 
 
 def _session(fasta: Path) -> Path:
-    return fasta.with_name(fasta.name + "_browser.rvgb")
+    return fasta.with_name(fasta.name + "_browser.ebsession")
 
 
 @pytest.fixture
@@ -570,7 +570,7 @@ def test_start_shows_the_browser_with_no_genome_first(qapp, isolated_settings, g
 
 def test_a_fasta_opens_on_its_own_without_old_tracks(qapp, isolated_settings, genomes):
     """Opening a FASTA loads just the genome: the tracks of an earlier visit (kept in
-    its own <fasta>_browser.rvgb) do not come back, and that working file is not
+    its own <fasta>_browser.ebsession) do not come back, and that working file is not
     listed under Sessions (a session loads only when one is chosen)."""
     from editbrowser.widgets import genome_browser_window as gbw
 

@@ -92,7 +92,7 @@ def test_display_colours_switch_every_view_and_are_saved(qapp, tmp_path):
 
     fa = tmp_path / "g.fa"
     fa.write_text(">chr1\n" + "ACGT" * 500 + "\n")
-    session = tmp_path / "g.fa_browser.rvgb"
+    session = tmp_path / "g.fa_browser.ebsession"
     gt.write_session(session, fa, [])
     panel = cv.ContigViewPanel(session)
     try:
