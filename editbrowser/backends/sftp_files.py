@@ -602,6 +602,17 @@ class Connection:
     # ---- start
 
     def start(self) -> None:
+        if _quitting.is_set():
+            raise _error("EditBrowser is closing.", kind="unreachable")
+        with _CONNS_LOCK:
+            _STARTING.add(self)
+        try:
+            self._start()
+        finally:
+            with _CONNS_LOCK:
+                _STARTING.discard(self)
+
+    def _start(self) -> None:
         t = self.target
         cmd = ssh_command(t)
         test = bool(os.environ.get("EDITBROWSER_SFTP_COMMAND"))
@@ -621,6 +632,9 @@ class Connection:
         while not self._version.event.wait(0.1):
             if _on_main_thread():
                 service_questions()           # the window thread asks itself
+            if _quitting.is_set():
+                self.close(quick=True)
+                raise _error("EditBrowser is closing.", kind="unreachable")
             if self.dead:
                 raise self._start_error()
             if self._asking():
@@ -867,7 +881,7 @@ class Connection:
                 pass
         return out
 
-    def close(self) -> None:
+    def close(self, quick: bool = False) -> None:
         p = self.proc
         self._die("closed")
         if p is None:
@@ -878,9 +892,13 @@ class Connection:
         except OSError:
             pass
         try:
-            p.wait(timeout=2)
+            p.wait(timeout=0.2 if quick else 2)
         except subprocess.TimeoutExpired:
             p.kill()
+            try:
+                p.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
         if self._err is not None:
             try:
                 self._err.close()
@@ -922,6 +940,11 @@ def ssh_error(t: Target, text: str):
 
 
 _CONNS: dict[tuple, Connection] = {}
+# connections still starting (connecting or signing in), and the app closing:
+# quitting must end those too, or ssh and the window thread waiting on it kept
+# the app running and Qt aborted on a running QThread (qian 2026-12-17)
+_STARTING: set = set()
+_quitting = threading.Event()
 _CONNS_LOCK = threading.Lock()
 _START_LOCKS: dict[tuple, threading.Lock] = {}
 
@@ -935,6 +958,8 @@ def connection(t: Target) -> Connection:
             return c
         lock = _START_LOCKS.setdefault(t.key, threading.Lock())
     while not lock.acquire(timeout=0.1):
+        if _quitting.is_set():
+            raise _error("EditBrowser is closing.", kind="unreachable")
         if _on_main_thread():
             service_questions()
     try:
@@ -966,8 +991,17 @@ def close_all() -> None:
 
 
 def quit_all() -> None:
-    """At quit: close the connections and end the shared ones too, so nothing
-    the app started keeps running."""
+    """At quit: stop connections still connecting or waiting for a sign-in, close
+    the open ones and end the shared ones too, so nothing the app started keeps
+    running."""
+    _quitting.set()
+    for q in list(_pending):                  # sign-in questions: cancelled
+        q.answer = None
+        q.done.set()
+    with _CONNS_LOCK:
+        starting = list(_STARTING)
+    for c in starting:
+        c.close(quick=True)
     close_all()
     end_shared()
 

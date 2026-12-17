@@ -778,6 +778,7 @@ def test_quitting_ends_the_shared_ssh_connections(tmp_path, monkeypatch):
     assert not sf._SHARED
     sf.quit_all()                                  # nothing left: no second call
     assert len(log.read_text().splitlines()) == 1
+    sf._quitting.clear()
 
 
 class _FakeRing:
@@ -944,3 +945,42 @@ store.write_text(json.dumps(items))
     sp.forget("ur1@claix")
     assert sp.get("ur1@claix") is None
     assert not sp.save("bad name; rm", "x")                   # odd names refused
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_quitting_while_still_connecting_ends_everything(qapp, tmp_path, monkeypatch):
+    """qian 2026-12-17: quitting while "Connecting to ..." left EditBrowser running
+    in the background, or macOS said it quit unexpectedly (a QThread still ran)."""
+    import subprocess
+    import time
+
+    from editbrowser.widgets import sftp_login as sl
+
+    wf.set_cache_root(tmp_path / "cache")
+    sf.close_all()
+    marker = f"eb-never-answers-{os.getpid()}"
+    monkeypatch.setenv("EDITBROWSER_SFTP_COMMAND",
+                       f"{sys.executable} -c 'import time; time.sleep(60)' {marker}")
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
+    monkeypatch.setattr(sf, "describe", lambda *a, **k: "")
+    d = sl.ServerFilesDialog(None, "tracks", "slowhost")
+    try:
+        end = time.monotonic() + 5
+        while not sf._STARTING and time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert sf._STARTING and sl._threads                     # still connecting
+        t0 = time.monotonic()
+        sl._on_quit()
+        assert time.monotonic() - t0 < 4
+        assert not any(j.isRunning() for j in sl._threads)
+        assert not sf._STARTING
+        left = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True)
+        assert left.stdout.strip() == ""                        # no ssh left
+        with pytest.raises(wf.WebError):                        # nothing new starts
+            sf.listdir("sftp://slowhost/data")
+    finally:
+        sf._quitting.clear()
+        d.close()
+        sf.close_all()
+        wf.set_cache_root(None)

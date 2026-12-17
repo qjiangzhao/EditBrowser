@@ -165,7 +165,22 @@ def install(app) -> None:
     _notifier = _Notifier(app)
     _notifier.wake.connect(_service, Qt.ConnectionType.QueuedConnection)
     sf.set_prompt_handler(ask, _notifier.wake.emit)
-    app.aboutToQuit.connect(sf.quit_all)
+    app.aboutToQuit.connect(_on_quit)
+
+
+def _on_quit() -> None:
+    """Stop every connection, then let the folder listings still running end:
+    Qt aborts ("quit unexpectedly") when a running QThread is destroyed."""
+    try:
+        sf.quit_all()
+    except Exception:  # noqa: BLE001 - quitting goes on
+        log.exception("Closing server connections")
+    for job in list(_threads):
+        try:
+            job.done.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        job.wait(5000)
 
 
 def _service() -> None:
