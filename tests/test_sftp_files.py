@@ -608,3 +608,42 @@ def test_reopening_uses_the_cache_without_signing_in(server, monkeypatch):
     with pytest.raises(wf.WebError) as err:
         m3.read(gap * wf.BLOCK + 5, 4, wait=True)
     assert err.value.kind == "changed"
+
+
+def test_parts_map_saved_by_many_threads_keeps_every_block(tmp_path, monkeypatch):
+    """CI run #23/#24: two fetch threads saving the parts map together lost the
+    blocks of one of them, so a reopened copy fetched them again (and asked a
+    server to sign in). Saves now take turns."""
+    wf.set_cache_root(tmp_path / "cache")
+    try:
+        path = wf.mirror_path("sftp://h/x/f.bin")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        n = 64
+        path.write_bytes(b"\0" * (n * wf.BLOCK))
+        m = wf.Mirror(path, {"url": "sftp://h/x/f.bin", "size": n * wf.BLOCK})
+        slow = Path.write_bytes
+
+        def slow_write(self, data):          # a busy disk: saves overlap
+            import time
+
+            time.sleep(0.01)
+            return slow(self, data)
+
+        monkeypatch.setattr(Path, "write_bytes", slow_write)
+
+        def mark(k):
+            with m._cond:                    # noqa: SLF001
+                m._set(k)                    # noqa: SLF001
+                m._dirty = True              # noqa: SLF001
+            m._save_parts(force=True)        # noqa: SLF001
+
+        threads = [threading.Thread(target=mark, args=(k,)) for k in range(n)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        m.flush()
+        again = wf.Mirror(path, {"url": "sftp://h/x/f.bin", "size": n * wf.BLOCK})
+        assert all(again._has(k) for k in range(n))   # noqa: SLF001
+    finally:
+        wf.set_cache_root(None)

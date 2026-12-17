@@ -642,6 +642,9 @@ def probe(url: str) -> dict:
     (one request for its first byte)."""
     url = as_url(url)
     if _sftp(url):
+        cached = _sftp_cached_info(url)
+        if cached is not None:
+            return cached
         return _sftp(url).probe(url)
     if url.lower().startswith("ftp:"):
         return {"size": None, "ranges": False, "etag": "", "modified": "", "url": url}
@@ -732,10 +735,65 @@ def take_change_note(path: Path) -> str:
             "shown" + (f" (dated {when})." if when else "."))
 
 
+# server (sftp) files taken from the cache without asking the server: checked
+# once, the first time a piece of them really has to be read
+_UNCHECKED: set[str] = set()
+_SFTP_INDEX_ENDINGS = (".fai", ".gzi", ".bai", ".csi", ".tbi", ".crai")
+
+
+def _sftp_cached_info(url: str) -> dict | None:
+    """For a server file kept in the cache while no connection to its server is
+    open: its size and date as they were, so reopening a session does not ask for
+    a sign-in (qian 2026-12-17: only when the server's content is needed). The
+    first piece read from the server checks it is still the same file."""
+    try:
+        if _sftp(url).is_connected(url):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    for path in (mirror_path(url), genome_path(url)):
+        meta = _load_meta(path)
+        if meta is not None and path.is_file() and meta.get("url") == url:
+            _UNCHECKED.add(url)
+            return {"size": int(meta["size"]), "ranges": True, "url": url, "via": "",
+                    "etag": meta.get("etag") or "", "modified": meta.get("modified") or "",
+                    "type": "", "cached": True}
+    # an index beside a kept file (genome.fa.fai next to genome.fa)
+    low = url.lower()
+    for end in _SFTP_INDEX_ENDINGS:
+        if low.endswith(end):
+            base = url[:-len(end)]
+            for path in (mirror_path(base), genome_path(base)):
+                beside = path.with_name(path.name + url[-len(end):])
+                if beside.is_file() and _load_meta(path) is not None:
+                    return {"size": beside.stat().st_size, "ranges": True, "url": url,
+                            "via": "", "etag": "", "modified": "", "type": "",
+                            "cached": True}
+    return None
+
+
+def _check_sftp_once(url: str) -> None:
+    """The first piece read of a server file taken from the cache: is the
+    server's file still the one kept?"""
+    if url not in _UNCHECKED:
+        return
+    _UNCHECKED.discard(url)
+    info = _sftp(url).probe(url)
+    for path in (mirror_path(url), genome_path(url)):
+        old = _load_meta(path)
+        if old is not None and old.get("url") == url:
+            if not _same_file(old, info):
+                raise WebError(f"{url_name(url)} was changed on the server since it was "
+                               "last read. Close it and open it again to read the new "
+                               "version.", kind="changed")
+            return
+
+
 def get_range(url: str, start: int, end: int, size: int | None = None) -> bytes:
     """Bytes [start, end) of ``url``. With ``size``, a file of another size (the
     server's copy changed, or UCSC and its S3 copy differ) is an error."""
     if _sftp(as_url(url)):
+        _check_sftp_once(as_url(url))
         return _sftp(as_url(url)).get_range(as_url(url), start, end, size)
     resp, final = _request(url, {"Range": f"bytes={start}-{end - 1}"})
     if resp.status == 206 and size is not None:
@@ -943,6 +1001,7 @@ class Mirror:
         except OSError:
             pass
         self._cond = threading.Condition()
+        self._save_lock = threading.Lock()
         self._busy: set[int] = set()          # blocks being fetched
         self._dirty = False
         self._saved = 0.0
@@ -1181,19 +1240,25 @@ class Mirror:
                 pass
 
     def _save_parts(self, force: bool = False) -> None:
-        now = time.monotonic()
-        if not self._dirty or (not force and now - self._saved < 2.0):
-            return
-        with self._cond:
-            data = bytes(self._have)
-            self._dirty = False
-        self._saved = now
-        tmp = self._parts_path.with_name(self._parts_path.name + ".tmp")
-        try:
-            tmp.write_bytes(data)
-            os.replace(tmp, self._parts_path)
-        except OSError:
-            pass
+        # one save at a time: two fetch threads saving together shared the .tmp
+        # file, the second os.replace failed and its blocks were marked saved but
+        # never written, so a reopened mirror fetched them again (a sign-in for
+        # a server file, CI run #23/#24)
+        with self._save_lock:
+            now = time.monotonic()
+            if not self._dirty or (not force and now - self._saved < 2.0):
+                return
+            with self._cond:
+                data = bytes(self._have)
+                self._dirty = False
+            self._saved = now
+            tmp = self._parts_path.with_name(self._parts_path.name + ".tmp")
+            try:
+                tmp.write_bytes(data)
+                os.replace(tmp, self._parts_path)
+            except OSError:
+                with self._cond:
+                    self._dirty = True       # try again next time
 
     def flush(self) -> None:
         self._save_parts(force=True)
