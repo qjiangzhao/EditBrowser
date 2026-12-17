@@ -75,7 +75,7 @@ def test_the_team_page_is_about_people(qapp, tmp_path, monkeypatch):
     assert not p.shared_box.isHidden() and p.shared_path() == str(shared)
     assert p.shared_name.full_text() == Path(str(shared)).name
     assert p.shared_dir.full_text() == tp.short_path(str(Path(str(shared)).parent))
-    assert tp.short_path(str(Path.home() / "Dropbox" / "team")) == "~/Dropbox/team"
+    assert tp.short_path(str(Path.home() / "Dropbox" / "team")) == str(Path("~/Dropbox/team"))
     shown = []
     monkeypatch.setattr("editbrowser.ui.platform.reveal_in_file_manager", shown.append)
     p.reveal_shared()

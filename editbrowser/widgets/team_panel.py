@@ -499,8 +499,12 @@ class MemberRow(QFrame):
 
 def short_path(path: str) -> str:
     """A path for one narrow line: the home folder as ~ (the label elides the middle)."""
+    import os
+
     home = str(Path.home())
-    return "~" + path[len(home):] if path == home or path.startswith(home + "/") else path
+    if path == home or path.startswith((home + "/", home + os.sep)):
+        return "~" + path[len(home):]
+    return path
 
 
 class TodoRow(QFrame):

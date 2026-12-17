@@ -22,6 +22,37 @@ def qapp():
 
 
 @pytest.fixture(autouse=True)
+def _close_left_windows():
+    """After each test, windows it left open are closed and deleted. Before, every
+    browser window of earlier tests stayed alive in the worker: memory grew through
+    the run, and a theme switch (which restyles every widget) then ran out of memory
+    on the CI machines and the worker crashed."""
+    yield
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return
+    for w in list(app.topLevelWidgets()):
+        try:
+            w.close()
+            w.deleteLater()
+        except RuntimeError:                  # already deleted on the C++ side
+            pass
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    # a test that switched to dark and did not switch back: the next starts light
+    from editbrowser.ui import palette
+
+    if palette.is_dark():
+        from editbrowser.ui import theme_mode
+
+        theme_mode.switch_theme("light", save=False)
+
+
+@pytest.fixture(autouse=True)
 def _own_settings(tmp_path_factory):
     """Each test starts with empty settings of its own. QSettings is one file for
     the whole run (and is kept between runs), so a setting one test saved (recent

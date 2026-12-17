@@ -2441,7 +2441,7 @@ def test_curate_page_says_how_to_start_without_an_editing_track(qapp, tmp_path):
         assert g.track() is None
         assert g.section.holder.isVisibleTo(panel) or not g.section.holder.isHidden()
         assert not g.empty.isHidden() and g.panel.isHidden()
-        texts = [b.text() for b in g.empty.findChildren(QPushButton)]
+        texts = [getattr(b, "full_text", b.text)() for b in g.empty.findChildren(QPushButton)]
         assert texts == ["Edit ann.gff3"]
         assert "Choose an annotation below" in g.empty.note.text()
         edit = next(b for b in g.empty.findChildren(QPushButton)
