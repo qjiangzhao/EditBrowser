@@ -18,6 +18,14 @@ def qapp():
     app = QApplication.instance()
     if app is None:
         app = QApplication([])
+    import sys
+
+    if sys.platform == "win32":
+        # the app always draws with Fusion (theme_mode.apply_theme); without it the
+        # tests on Windows measured the native Windows style, whose controls are wider
+        from PySide6.QtWidgets import QStyleFactory
+
+        app.setStyle(QStyleFactory.create("Fusion"))
     return app
 
 
