@@ -582,10 +582,15 @@ def test_reopening_uses_the_cache_without_signing_in(server, monkeypatch):
     real_run = sf._run                       # noqa: SLF001
 
     def counting(u, fn):
-        calls.append(u)
+        if wf.as_url(u) == url:              # other tests' late read-ahead: not ours
+            calls.append(u)
         return real_run(u, fn)
 
     monkeypatch.setattr(sf, "_run", counting)
+    # connections are per server ("testhost"), so a read-ahead left running by an
+    # earlier test can open one again under load (CI run #23); this test is about
+    # a start with none open
+    monkeypatch.setattr(sf, "is_connected", lambda u: False)
     m2 = wf.open_mirror(url, "bigwig")       # reopen: nothing asked
     assert calls == []
     assert m2.read(0, 100) == blob[:100]     # kept: still nothing asked
