@@ -4,8 +4,10 @@ loading a real result into the panel."""
 from __future__ import annotations
 
 import json
+import sys
 
 import numpy as np
+import pytest
 
 from editbrowser.backends import rvmap as mr
 from editbrowser.backends.features import SequenceFeature
@@ -309,6 +311,8 @@ def test_legend_lists_only_marks_that_apply():
     assert cv.legend_items(None) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32",
+                    reason="pixel widths: the Windows test machine draws text about twice as wide")
 def test_name_column_resizes_and_fits_longest_name(qapp, tmp_path):
     """The name column can be resized (within limits) and fitted to the longest name."""
     payload = _payload()

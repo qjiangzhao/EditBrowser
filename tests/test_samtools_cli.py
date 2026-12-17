@@ -99,6 +99,8 @@ def test_open_track_requires_index_for_bam(tmp_path):
     sam = tmp_path / "a.sam"
     sam.write_text(_unsorted_sam_text())
     bam = st.convert_to_bam(sam)
+    if not gt.pysam_available():
+        pytest.skip("no pysam (Windows): a BAM with no index is read whole, by design")
     with pytest.raises(gt.TrackError, match="no index"):
         gt.open_track(bam)
 
@@ -223,7 +225,7 @@ def test_an_existing_bam_in_the_folder_is_opened_instead(tmp_path):
     sam.write_text(_unsorted_sam_text())
     bam = st.ensure_indexed_bam(st.convert_to_bam(sam))      # a.bam -> a.sorted.bam
     for f in (bam, *tmp_path.glob("a.sorted.bam.*")):
-        f.rename(tmp_path / f.name.replace("a.sorted.bam", "a.bam"))
+        f.replace(tmp_path / f.name.replace("a.sorted.bam", "a.bam"))   # Windows: over a.bam
     (tmp_path / "a.bam.bai").unlink()                      # no index yet
     assert st.converted_bam(sam) == tmp_path / "a.bam"
     assert st.needs_index_prep(sam)                        # only indexing
