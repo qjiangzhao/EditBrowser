@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use EditBrowser, please cite it as below."
+title: "EditBrowser: a desktop genome browser for editing gene models"
+type: software
+authors:
+  - given-names: Jiangzhao
+    family-names: Qian
+    affiliation: RWTH Aachen University
+  - given-names: Abdullah
+    family-names: El-nagish
+  - given-names: Tony
+    family-names: Heitkam
+doi: 10.5281/zenodo.25288114
+license: GPL-3.0-or-later
+repository-code: "https://github.com/qjiangzhao/EditBrowser"

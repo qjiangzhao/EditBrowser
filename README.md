@@ -171,8 +171,7 @@ at are fetched, and they are kept in a local cache, so going back to a place is 
 Nothing is ever written on the server.
 
 <p align="center">
-  <img src="docs/images/open_from_web.png" alt="The Open from the web window: common genomes (Public), your own server (Private) and an address box" width="49%">
-  <img src="docs/images/server_files.png" alt="The Files on a server window: pick a server and folder, then open or download files" width="49%">
+  <img src="docs/images/web_windows.png" alt="Left: the Open from the web window with common genomes (Public), your own server (Private) and an address box. Right: the Files on a server window." width="100%">
 </p>
 
 ## Move around
@@ -319,8 +318,8 @@ version 3 or any later version. See [LICENSE](LICENSE) for the full text.
 
 If you use EditBrowser in your work, please cite the software through Zenodo:
 
-> Qian J, Yusuf A. EditBrowser: a desktop genome browser for editing gene models.
-> Zenodo. https://doi.org/10.5281/zenodo.25288114
+> Jiangzhao Qian, Abdullah El-nagish, Tony Heitkam. EditBrowser: a desktop genome
+> browser for editing gene models. Zenodo. https://doi.org/10.5281/zenodo.25288114
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25288114.svg)](https://doi.org/10.5281/zenodo.25288114)
 

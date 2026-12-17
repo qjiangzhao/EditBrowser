@@ -1,0 +1,25 @@
+{
+  "title": "EditBrowser: a desktop genome browser for editing gene models",
+  "upload_type": "software",
+  "description": "EditBrowser is a fast desktop genome browser in which you can edit gene models.",
+  "creators": [
+    {
+      "name": "Qian, Jiangzhao",
+      "affiliation": "RWTH Aachen University"
+    },
+    {
+      "name": "El-nagish, Abdullah"
+    },
+    {
+      "name": "Heitkam, Tony"
+    }
+  ],
+  "license": "GPL-3.0-or-later",
+  "keywords": [
+    "genome browser",
+    "gene model curation",
+    "genome annotation",
+    "BAM",
+    "GFF3"
+  ]
+}
