@@ -1434,7 +1434,10 @@ MANUAL = [
          "~/.ssh/config, or name@address) and click Browse files… to pick the "
          "files; or type an address such as "
          "sftp://myserver/~/data/sample.bam. Your ssh keys and settings are used; "
-         "a password or code is asked in a window and never saved. Only the parts "
+         "a password or code is asked in a window. Tick Remember password to keep "
+         "the password in your Keychain (or the system's password store); codes "
+         "are never kept, and Forget it in Browse files… removes a saved one. "
+         "Only the parts "
          "you look at are read, so keep the index (.bai, .tbi, .fai) beside the "
          "file. The files are read only."),
         ("Can IGV or JBrowse open my session?",

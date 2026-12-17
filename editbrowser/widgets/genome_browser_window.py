@@ -2,7 +2,7 @@
 
 Several genomes can be open in one window, one tab each (``Csat_v2 | Ccart_v1``);
 every tab is one genome with its own session file. A genome tab can be split into up
-to six sides (View > Split, ⌘\, or the split button after the dot plot button): each
+to six sides (View > Split, ⌘\\, or the split button after the dot plot button): each
 side shows the same genome again with its own place and zoom, to compare places of
 one genome; the sides belong to the tab (they come and go with it; × closes one,
 View > Unsplit all of them). Different genomes are compared in tabs or windows, not

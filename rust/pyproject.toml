@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "editbrowser-rs"
-version = "1.0.1"
+version = "1.1.0"
 description = "Compiled hot paths for EditBrowser (optional; EditBrowser falls back to Python without it)"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24"]

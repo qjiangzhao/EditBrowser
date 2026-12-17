@@ -2,7 +2,8 @@
 
 Sign-in: ssh asks its questions (password, one-time code, a new server's key)
 through ``sftp_files``; ``install`` makes the app answer them in its own window,
-on the window thread. Answers go straight to ssh and are never kept.
+on the window thread. Answers go straight to ssh; a password is kept (in the
+system's protected store, saved_passwords) only when the person ticks the box.
 
 Server files: a window that lists folders on a server (a ``Host`` from
 ~/.ssh/config, or user@server) so files can be picked instead of typed. It is
@@ -20,6 +21,7 @@ from PySide6.QtCore import QObject, QSettings, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QFileIconProvider,
     QGridLayout,
     QHBoxLayout,
@@ -32,6 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from editbrowser.backends import saved_passwords as sp
 from editbrowser.backends import sftp_files as sf
 from editbrowser.backends import web_files as wf
 from editbrowser.widgets.dialogs import Dialog
@@ -48,6 +51,7 @@ MAX_SERVERS = 12
 # files never picked by hand: indexes sit beside their file and are found there
 INDEX_ENDINGS = (".bai", ".csi", ".tbi", ".crai", ".fai", ".gzi")
 RED = "#c0392b"
+CONNECTING = "#b9770e"       # amber while connecting; red only when it failed (qian)
 NEW_SERVER = "New server…"
 SERVER_TIP = ("A Host from your ~/.ssh/config, or user@server. Your ssh keys and "
               "settings are used.")
@@ -65,6 +69,7 @@ class _Notifier(QObject):
 
 _notifier: _Notifier | None = None
 _last_prompt: dict[str, tuple[str, float]] = {}    # host -> (prompt, when answered)
+_used_saved: dict[str, float] = {}                 # host -> when its saved password went
 
 
 def _clean_prompt(prompt: str) -> str:
@@ -95,9 +100,26 @@ def ask(q: sf.Question) -> str | None:
         d.deleteLater()
         return "yes" if ok else None
     text = _clean_prompt(q.prompt)
+    # a password may be kept in the system's protected store when the person ticks
+    # the box (qian 2026-12-17); one-time codes never
+    a_password = q.secret and sp.is_password_question(text)
+    keep = a_password and sp.available()
+    saved = sp.get(q.host) if keep else None
+    saved_refused = False
+    if saved is not None:
+        used = _used_saved.get(q.host)
+        if used is None or time.monotonic() - used > 120:
+            _used_saved[q.host] = time.monotonic()
+            _last_prompt[q.host] = (q.prompt, time.monotonic())
+            return saved                       # asked again soon after: refused
+        saved_refused = True
+    _used_saved.pop(q.host, None)
     d = Dialog(parent, f"Sign in to {q.host}", width=460)
     prev = _last_prompt.get(q.host)
-    if prev and prev[0] == q.prompt and time.monotonic() - prev[1] < 120:
+    if saved_refused:
+        warn = d.text("The saved password was not accepted. Type it again.")
+        warn.setStyleSheet(f"color: {RED};")
+    elif prev and prev[0] == q.prompt and time.monotonic() - prev[1] < 120:
         warn = d.text("That was not accepted. Try again.")
         warn.setStyleSheet(f"color: {RED};")
     d.text(text)
@@ -108,7 +130,16 @@ def ask(q: sf.Question) -> str | None:
     if q.secret:
         field.setEchoMode(QLineEdit.EchoMode.Password)
     d.body.addWidget(field)
-    d.hint("Sent to the server only; never saved.")
+    remember = None
+    if keep:
+        remember = QCheckBox(f"Remember password in your {sp.store_name()}", d)
+        remember.setChecked(saved is not None)
+        d.body.addWidget(remember)
+        d.hint("Sent to the server only. Saved on this computer only when ticked.")
+    elif a_password:
+        d.hint("Sent to the server only; never saved. " + sp.why_not())
+    else:
+        d.hint("Sent to the server only; never saved.")
     d.button("Cancel", d.reject)
     d.button("Sign in", d.accept, default=True)
     field.returnPressed.connect(d.accept)
@@ -116,6 +147,11 @@ def ask(q: sf.Question) -> str | None:
     ok = d.exec() == Dialog.DialogCode.Accepted
     answer = field.text()
     field.clear()
+    if ok and remember is not None:
+        if remember.isChecked():
+            sp.save(q.host, answer)
+        elif saved is not None:
+            sp.forget(q.host)
     d.deleteLater()
     _last_prompt[q.host] = (q.prompt, time.monotonic())
     return answer if ok else None
@@ -129,7 +165,7 @@ def install(app) -> None:
     _notifier = _Notifier(app)
     _notifier.wake.connect(_service, Qt.ConnectionType.QueuedConnection)
     sf.set_prompt_handler(ask, _notifier.wake.emit)
-    app.aboutToQuit.connect(sf.close_all)
+    app.aboutToQuit.connect(sf.quit_all)
 
 
 def _service() -> None:
@@ -371,7 +407,6 @@ class ServerFilesDialog(Dialog):
         self.mode = mode
         self.picked: list[str] = []
         self._job: _List | None = None
-        self._next = ""
         self._url = ""
         self.resize(640, 480)
         from editbrowser.widgets.genome_finder import app_combo, flat_view
@@ -449,11 +484,35 @@ class ServerFilesDialog(Dialog):
         self.where.setStyleSheet("color: #888;")
         self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.body.addWidget(self.where)
+        # a password saved for this server, and a way to forget it (qian 2026-12-17)
+        self.saved_note = QLabel("", self)
+        self.saved_note.setStyleSheet("color: #888;")
+        self.saved_note.setTextFormat(Qt.TextFormat.RichText)
+        self.saved_note.linkActivated.connect(lambda _l: self._forget_password())
+        self.saved_note.hide()
+        self.body.addWidget(self.saved_note)
         self.server.currentTextChanged.connect(lambda _t: self._show_where())
         self.status = QLabel("", self)
         self.status.setWordWrap(True)
+        self.status.setMinimumWidth(1)       # a long one-line text never widens the window
         self.status.setStyleSheet("color: #888;")
-        self.body.addWidget(self.status)
+        # after a failed connection: try again without retyping (qian 2026-12-17)
+        self.retry_btn = self.button("Try again", self._list_typed)
+        self.foot.removeWidget(self.retry_btn)
+        self.retry_btn.hide()
+        status_row = QHBoxLayout()
+        status_row.setSpacing(8)
+        status_row.addWidget(self.status, 1)
+        status_row.addWidget(self.retry_btn, 0, Qt.AlignmentFlag.AlignTop)
+        self.body.addLayout(status_row)
+        # seconds shown while connecting, so a server that cannot be reached
+        # (no VPN at home) is seen to be waiting, not stuck
+        self._connect_text = ""
+        self._connect_label = ""
+        self._connect_since = 0.0
+        self._tick = QTimer(self)
+        self._tick.setInterval(1000)
+        self._tick.timeout.connect(self._show_connecting)
         self.files = QTreeWidget(self)
         self.files.setHeaderLabels(["Name", "Size"])
         self.files.setRootIsDecorated(False)
@@ -535,8 +594,31 @@ class ServerFilesDialog(Dialog):
             self.server.setToolTip(SERVER_TIP if new or not text else text)
             self.where.setText(text if new else "")
             self.where.setVisible(new)
+            self._show_saved()
         except Exception:  # noqa: BLE001 - a Qt slot must not raise
             log.exception("Server name")
+
+    def _account(self) -> str:
+        server = _full(self.server)
+        if not server or server == NEW_SERVER:
+            return ""
+        user, host, _port = _server_parts(server)
+        return (f"{user}@" if user else "") + host if host else ""
+
+    def _show_saved(self) -> None:
+        account = self._account()
+        on = bool(account) and sp.available() and sp.has(account)
+        if on:
+            self.saved_note.setText(f"Password saved in your {sp.store_name()}. "
+                                    "<a href='forget'>Forget it</a>")
+        self.saved_note.setVisible(on)
+
+    def _forget_password(self) -> None:
+        try:
+            sp.forget(self._account())
+            self._show_saved()
+        except Exception:  # noqa: BLE001 - a Qt slot must not raise
+            log.exception("Forget password")
 
     # ---- listing
 
@@ -579,16 +661,30 @@ class ServerFilesDialog(Dialog):
             self._show_error(str(exc))
 
     def _list(self, url: str) -> None:
-        if self._job is not None:
-            self._next = url                 # listed when this one is done
-            return
-        self._next = ""
+        # a new pick replaces the one still running: its late answer (or failure)
+        # is dropped, and the line shows the new server at once (qian 2026-12-17)
+        self._drop_job()
         t = sf.split(url)
-        self.status.setStyleSheet("color: #888;")
-        where = sf.describe(t.user, t.host, t.port) if not sf.is_connected(url) else ""
-        self.status.setText("Reading the folder…" if sf.is_connected(url)
-                            else f"Connecting to {t.host}"
-                            + (f" ({where})" if where and where != t.host else "") + "…")
+        self.retry_btn.hide()
+        if sf.is_connected(url):
+            self.status.setStyleSheet("color: #888;")
+            self.status.setText("Reading the folder…")
+        else:
+            # its own colour while connecting, red only when it failed (qian 2026-12-17)
+            # all it knows (user, address, port), on one line (qian 2026-12-17)
+            where = sf.describe(t.user, t.host, t.port)
+            if where and t.host in where:
+                self._connect_text = f"Connecting to {where}…"
+            elif where:
+                self._connect_text = f"Connecting to {t.host} ({where})…"
+            else:
+                self._connect_text = f"Connecting to {t.host}…"
+            self._connect_label = t.label
+            self._connect_since = time.monotonic()
+            self.status.setStyleSheet(f"color: {CONNECTING};")
+            self.status.setWordWrap(False)
+            self._tick.start()
+            self._show_connecting()
         self.files.setEnabled(False)
         job = _List(url)
         job.done.connect(self._listed)
@@ -657,7 +753,26 @@ class ServerFilesDialog(Dialog):
         except Exception as exc:  # noqa: BLE001 - a Qt slot must not raise
             self._show_error(str(exc))
 
+    def _show_connecting(self) -> None:
+        """The amber connecting line with its seconds, kept on one line: a long
+        name is shortened in the middle."""
+        secs = int(time.monotonic() - self._connect_since)
+        signing = any(q.host == self._connect_label for q in list(sf._pending))
+        tail = (" waiting for your sign-in" if signing else "") + (
+            f"{',' if signing else ''} {secs} s" if secs >= 2 else "")
+        fm = self.status.fontMetrics()
+        room = self.status.width() - fm.horizontalAdvance(tail) - 6
+        text = self._connect_text
+        if self.status.isVisible() and room > 80:
+            text = fm.elidedText(text, Qt.TextElideMode.ElideMiddle, room)
+        self.status.setText(text + tail)
+
+    def _stop_connecting(self) -> None:
+        self._tick.stop()
+        self.status.setWordWrap(True)
+
     def _show_error(self, text: str) -> None:
+        self._stop_connecting()
         self.status.setStyleSheet(f"color: {RED};")
         self.status.setText(text)
         self.files.setEnabled(True)
@@ -666,13 +781,11 @@ class ServerFilesDialog(Dialog):
         # the job is done once it answered (its thread may still be ending: asking
         # isRunning() here kept a double-clicked folder from opening, qian 2026-12-17)
         self._job = None
-        if self._next:
-            nxt, self._next = self._next, ""
-            self._list(nxt)
-            return
+        self._stop_connecting()
         try:
             if error:
                 self._show_error(error)
+                self.retry_btn.show()
                 return
             self._url = url
             t = sf.split(url)
@@ -850,12 +963,17 @@ class ServerFilesDialog(Dialog):
         self.picked = got[:1] if self.mode == "genome" else got
         self.accept()
 
-    def done(self, r: int) -> None:  # noqa: D102 - a running listing ends by itself
+    def _drop_job(self) -> None:
+        """Forget the listing still running (it ends by itself, unheard)."""
         if self._job is not None:
             try:
                 self._job.done.disconnect(self._listed)
             except (RuntimeError, TypeError):
                 pass
+            self._job = None
+
+    def done(self, r: int) -> None:  # noqa: D102 - a running listing ends by itself
+        self._drop_job()
         super().done(r)
 
 

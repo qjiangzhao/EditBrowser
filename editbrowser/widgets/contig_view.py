@@ -892,7 +892,12 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
     def _setup_viewport(self) -> None:
         vp = self.viewport()
         vp.setMouseTracking(True)
-        vp.grabGesture(Qt.GestureType.PinchGesture)
+        if sys.platform != "darwin":
+            # macOS sends a pinch as native gestures (_gesture). Grabbing Qt's pinch
+            # there made Qt swallow them for its own pinch, so the native Begin / End
+            # never came: the small two-finger scrolls of a pinch slid the view and the
+            # zoom was not at the pointer
+            vp.grabGesture(Qt.GestureType.PinchGesture)
         vp.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
         # We paint every pixel. Auto-fill erases BAM pixels that sideways scroll just
         # shifted, so mapping tracks go white until the pan settles.

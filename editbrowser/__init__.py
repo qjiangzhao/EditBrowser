@@ -10,4 +10,4 @@ for _old in ("GENOMEBROWSER_", "GENOMEFLOW_"):
             _os.environ.setdefault("EDITBROWSER_" + _k[len(_old):], _v)
 del _old
 
-__version__ = "1.0.1"
+__version__ = "1.1.0"

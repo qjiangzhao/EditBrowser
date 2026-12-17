@@ -27,8 +27,9 @@ hidden = collect_submodules("editbrowser") + collect_submodules("genome_vcs")
 hidden += ["editbrowser_rs"]
 binaries = []
 # optional parts, packed when this Python has them: pysam (BAM sort / index, CRAM;
-# not on Windows), pyBigWig (faster bigWig writing), pyhmmer (BUSCO searches)
-for optional in ("pysam", "pyBigWig", "pyhmmer"):
+# not on Windows), pyBigWig (faster bigWig writing), pyhmmer (BUSCO searches),
+# keyring (Remember password for ssh servers)
+for optional in ("pysam", "pyBigWig", "pyhmmer", "keyring"):
     try:
         __import__(optional)
     except ImportError:

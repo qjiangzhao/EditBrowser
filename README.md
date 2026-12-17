@@ -36,6 +36,7 @@ It grew out of rvmap, the Map to Reference module of
 - [Files the app writes](#files-the-app-writes)
 - [For developers](#for-developers)
 - [Licence](#licence)
+- [Citation](#citation)
 
 ## What it does
 
@@ -87,9 +88,9 @@ needs to be installed.
 
 | System | File | How to start |
 | --- | --- | --- |
-| macOS, Apple silicon | [EditBrowser-1.0.1-macOS-arm64.dmg](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.0.1/EditBrowser-1.0.1-macOS-arm64.dmg) | Open the dmg and drag EditBrowser to Applications. The app is not signed, so the first time right-click it and choose Open. |
-| Windows, 64-bit | [EditBrowser-1.0.1-Windows-x64.zip](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.0.1/EditBrowser-1.0.1-Windows-x64.zip) | Unzip it and run `EditBrowser.exe` in the `EditBrowser` folder. If Windows warns about an unknown publisher, choose More info, then Run anyway. |
-| Linux, x86_64 | [EditBrowser-1.0.1-x86_64.AppImage](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.0.1/EditBrowser-1.0.1-x86_64.AppImage) | `chmod +x EditBrowser-*.AppImage`, then run it. Needs Rocky or RHEL 9, Ubuntu 22.04 or a newer system. Where FUSE is missing, run it with `--appimage-extract-and-run`. |
+| macOS, Apple silicon | [EditBrowser-1.1.0-macOS-arm64.dmg](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-macOS-arm64.dmg) | Open the dmg and drag EditBrowser to Applications. The app is not signed, so the first time right-click it and choose Open. |
+| Windows, 64-bit | [EditBrowser-1.1.0-Windows-x64.zip](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-Windows-x64.zip) | Unzip it and run `EditBrowser.exe` in the `EditBrowser` folder. If Windows warns about an unknown publisher, choose More info, then Run anyway. |
+| Linux, x86_64 | [EditBrowser-1.1.0-x86_64.AppImage](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-x86_64.AppImage) | `chmod +x EditBrowser-*.AppImage`, then run it. Needs Rocky or RHEL 9, Ubuntu 22.04 or a newer system. Where FUSE is missing, run it with `--appimage-extract-and-run`. |
 
 On an Intel Mac, install from source.
 
@@ -168,6 +169,11 @@ with a **Genome** tab and a **Tracks** tab. Each tab has two parts:
 For indexed files (BAM, bigWig, bigBed, tabix, indexed FASTA) only the parts you look
 at are fetched, and they are kept in a local cache, so going back to a place is fast.
 Nothing is ever written on the server.
+
+<p align="center">
+  <img src="docs/images/open_from_web.png" alt="The Open from the web window: common genomes (Public), your own server (Private) and an address box" width="49%">
+  <img src="docs/images/server_files.png" alt="The Files on a server window: pick a server and folder, then open or download files" width="49%">
+</p>
 
 ## Move around
 
@@ -308,3 +314,16 @@ Rebuild the Rust helpers after changing `rust/src` with `rust/build.sh`. More in
 
 EditBrowser is free software, released under the GNU General Public License,
 version 3 or any later version. See [LICENSE](LICENSE) for the full text.
+
+## Citation
+
+If you use EditBrowser in your work, please cite the software through Zenodo:
+
+> Qian J, Yusuf A. EditBrowser: a desktop genome browser for editing gene models.
+> Zenodo. https://doi.org/10.5281/zenodo.25288114
+
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25288114.svg)](https://doi.org/10.5281/zenodo.25288114)
+
+This DOI always points to the latest release. Each release also has its own DOI,
+listed on the [Zenodo page](https://doi.org/10.5281/zenodo.25288114), if you need to
+cite the exact version you used. A paper describing EditBrowser is in preparation.

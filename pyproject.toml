@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "editbrowser"
-version = "1.0.1"
+version = "1.1.0"
 description = "EditBrowser: a desktop genome browser for annotations, alignments and coverage"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,6 +20,8 @@ dependencies = [
   "numpy>=1.24",
   # large indexed BAM / CRAM; there are no Windows wheels, where small BAM files are read whole
   "pysam>=0.22; sys_platform != 'win32'",
+  # Remember password for ssh servers: the system's protected store (Keychain etc.)
+  "keyring>=24",
 ]
 
 [project.optional-dependencies]

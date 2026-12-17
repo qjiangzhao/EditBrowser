@@ -45,7 +45,7 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "editbrowser_rs"
-version = "1.0.1"
+version = "1.1.0"
 dependencies = [
  "libdeflater",
  "numpy",

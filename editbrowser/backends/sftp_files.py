@@ -20,11 +20,13 @@ connection, so one sign-in serves every track.
 Sign-in: keys and the agent need nothing. A password or a one-time code (MFA) is
 asked by ssh through ``sftp_askpass``, which hands the question to the app; the
 app asks the person in its own window (``set_prompt_handler``). Answers go
-straight to ssh and are never kept. On macOS and Linux the connection is also
-offered for reuse (ControlMaster, kept 10 minutes after the app closes) unless the
-person's ssh config already sets ``ControlPath``, so opening the app again soon
-asks no code. Windows' ssh has no ControlMaster: there the one connection lives
-as long as the app.
+straight to ssh; a password is kept only when the person ticks Remember
+password (``saved_passwords``: the system's protected store), a code never. On
+macOS and Linux the connection is also offered for reuse (ControlMaster) unless the person's ssh config already sets
+``ControlPath``, so a dropped connection comes back without a new code. It ends
+when the app quits (``quit_all``): macOS counted it as part of the app and kept a
+blank Dock icon. Windows' ssh has no ControlMaster: there the one connection
+lives as long as the app.
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ from pathlib import Path
 from typing import Callable
 
 SCHEME = "sftp"
-CONNECT_TIMEOUT = 30.0          # seconds for ssh to connect (time spent typing excluded)
+CONNECT_TIMEOUT = 20.0          # seconds for ssh to connect (time spent typing excluded)
 REQUEST_TIMEOUT = 60.0          # seconds a request may wait for its answer
 CHUNK_DEFAULT = 32768           # read size every SFTP server takes
 CHUNK_MAX = 1 << 18             # never ask for more than 256 KB in one read
@@ -304,7 +306,37 @@ def ssh_command(t: Target) -> list[str]:
     if d is not None and not _own_control(ssh, t):
         cmd += ["-o", "ControlMaster=auto", "-o", f"ControlPath={d}/%C",
                 "-o", f"ControlPersist={PERSIST}"]
+        with _CONNS_LOCK:
+            _SHARED[t.key] = (ssh, d, t)
     return cmd + _base_args(t) + ["-s", "--", t.host, "sftp"]
+
+
+# shared ssh connections this app started: ended when the app quits, since macOS
+# counts them as part of the app and kept its Dock icon for 10 minutes (qian
+# 2026-12-17)
+_SHARED: dict[tuple, tuple] = {}
+
+
+def end_shared() -> None:
+    """Stop the shared ssh connections this app started (``ssh -O exit``)."""
+    with _CONNS_LOCK:
+        shared = list(_SHARED.values())
+        _SHARED.clear()
+    procs = []
+    for ssh, d, t in shared:
+        try:
+            procs.append(subprocess.Popen(
+                [ssh, "-o", f"ControlPath={d}/%C", "-O", "exit", *_base_args(t),
+                 "--", t.host],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, **_no_window()))
+        except OSError:
+            pass
+    for p in procs:
+        try:
+            p.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            p.kill()
 
 
 # --------------------------------------------------------------------------- sign-in questions
@@ -593,9 +625,10 @@ class Connection:
                 raise self._start_error()
             if self._asking():
                 start = time.monotonic()      # a person is typing: no time limit
-            elif time.monotonic() - start > CONNECT_TIMEOUT + 15:
+            elif time.monotonic() - start > CONNECT_TIMEOUT + 5:  # ssh tries each address
                 self.close()
-                raise _error(f"The server {t.host} did not answer in time.", kind="slow")
+                raise _error(f"The server {t.host} did not answer in time. Check your "
+                             "connection (or VPN), or try again later.", kind="slow")
         if self.dead:
             raise self._start_error()
         r = _Reader(self._version.body)
@@ -930,6 +963,13 @@ def close_all() -> None:
         _CONNS.clear()
     for c in conns:
         c.close()
+
+
+def quit_all() -> None:
+    """At quit: close the connections and end the shared ones too, so nothing
+    the app started keeps running."""
+    close_all()
+    end_shared()
 
 
 def _run(url: str, fn):

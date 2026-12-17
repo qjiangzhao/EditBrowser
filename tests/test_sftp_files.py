@@ -647,3 +647,300 @@ def test_parts_map_saved_by_many_threads_keeps_every_block(tmp_path, monkeypatch
         assert all(again._has(k) for k in range(n))   # noqa: SLF001
     finally:
         wf.set_cache_root(None)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_server_that_never_answers_gives_a_red_message_and_try_again(
+        qapp, tmp_path, monkeypatch):
+    """qian 2026-12-17: "Connecting to ..." in its own colour, red when it failed,
+    and a clear end when the server cannot be reached (no VPN at home)."""
+    import time
+
+    from editbrowser.widgets import sftp_login as sl
+
+    wf.set_cache_root(tmp_path / "cache")
+    sf.close_all()
+    monkeypatch.setenv("EDITBROWSER_SFTP_COMMAND", "sleep 60")   # never answers
+    monkeypatch.setattr(sf, "CONNECT_TIMEOUT", -13.0)            # app limit: 2 s
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
+    monkeypatch.setattr(sf, "describe", lambda *a, **k: "ur1@testhost, port 2222")
+    d = sl.ServerFilesDialog(None, "tracks", "testhost")
+    d.resize(620, 420)
+    d.show()
+    qapp.processEvents()
+    try:
+        d.folder.setText("/data")
+        d._list_typed()
+        # user, address and port shown in full when there is room (qian)
+        assert d.status.text() == "Connecting to ur1@testhost, port 2222…"
+        assert sl.CONNECTING in d.status.styleSheet()        # not grey, not red
+        q = sf.Question(host=d._connect_label, prompt="Password:", confirm=False)
+        sf._pending.add(q)
+        d._connect_since -= 5
+        d._show_connecting()
+        assert d.status.text().endswith("… waiting for your sign-in, 5 s") or \
+            d.status.text().endswith("… waiting for your sign-in, 6 s")
+        sf._pending.discard(q)
+        assert not d.status.wordWrap()                       # one line (qian)
+        d.resize(420, d.height())
+        d._connect_since -= 25
+        d._show_connecting()
+        assert d.status.text().endswith(" 30 s") or d.status.text().endswith(" 31 s")
+        fm = d.status.fontMetrics()
+        assert fm.horizontalAdvance(d.status.text()) <= d.status.width()
+        assert d.retry_btn.isHidden()
+        end = time.monotonic() + 20
+        while d._job is not None and time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert d._job is None
+        assert "did not answer in time" in d.status.text()
+        assert "VPN" in d.status.text()
+        assert sl.RED in d.status.styleSheet() and d.status.wordWrap()
+        assert not d.retry_btn.isHidden() and d.files.isEnabled()
+        d.retry_btn.click()                                      # tries again
+        assert d.status.text().startswith("Connecting to ur1@testhost")
+        assert d.retry_btn.isHidden()
+        end = time.monotonic() + 20
+        while d._job is not None and time.monotonic() < end:  # let it end
+            qapp.processEvents()
+            time.sleep(0.02)
+    finally:
+        d.close()
+        sf.close_all()
+        wf.set_cache_root(None)
+
+
+@needs_server
+def test_changing_server_drops_the_slow_one_at_once(qapp, server, monkeypatch):
+    """qian 2026-12-17: after picking another server the line still said
+    "Connecting to" the old one."""
+    import time
+
+    from editbrowser.widgets import sftp_login as sl
+
+    root, _base = server
+    (root / "a.txt").write_text("a")
+    real = sf.ssh_command
+    monkeypatch.setattr(sf, "ssh_command", lambda t: ["sleep", "60"]
+                        if t.host == "slowhost" else real(t))
+    monkeypatch.setattr(sf, "CONNECT_TIMEOUT", -12.0)            # app limit: 3 s
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
+    monkeypatch.setattr(sf, "describe", lambda *a, **k: "")
+    d = sl.ServerFilesDialog(None, "tracks", "slowhost")
+    d.resize(620, 420)
+    d.show()
+    try:
+        assert d.status.text().startswith("Connecting to slowhost")
+        d.server.setEditText("testhost")
+        d.folder.setText(root.as_posix())
+        d._list_typed()
+        assert d.status.text().startswith("Connecting to testhost")
+        end = time.monotonic() + 20
+        while d.files.topLevelItemCount() < 1 and time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.02)
+        assert d.files.topLevelItem(0).text(0) == "a.txt"
+        # the slow server's failure, later, is not shown against this one
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.05)
+        assert "slowhost" not in d.status.text() and sl.RED not in d.status.styleSheet()
+        assert d.retry_btn.isHidden()
+    finally:
+        d.close()
+        end = time.monotonic() + 10
+        while any(j.isRunning() for j in sl._threads) and time.monotonic() < end:
+            qapp.processEvents()
+            time.sleep(0.05)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_quitting_ends_the_shared_ssh_connections(tmp_path, monkeypatch):
+    """qian 2026-12-17: after quitting, the shared ssh connections kept a blank
+    EditBrowser icon in the Dock for 10 minutes."""
+    log = tmp_path / "calls"
+    fake = tmp_path / "ssh"
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n')
+    fake.chmod(0o755)
+    monkeypatch.delenv("EDITBROWSER_SFTP_COMMAND", raising=False)
+    monkeypatch.setattr(sf, "ssh_program", lambda: str(fake))
+    monkeypatch.setattr(sf, "_own_control", lambda *a: False)
+    monkeypatch.setattr(sf, "_control_dir", lambda: tmp_path)
+    sf._SHARED.clear()
+    cmd = sf.ssh_command(sf.split("sftp://ur1@claix.example:2222/data"))
+    assert "ControlMaster=auto" in cmd
+    sf.quit_all()
+    calls = log.read_text().splitlines()
+    assert len(calls) == 1
+    assert f"ControlPath={tmp_path}/%C -O exit -l ur1 -p 2222 -- claix.example" in calls[0]
+    assert not sf._SHARED
+    sf.quit_all()                                  # nothing left: no second call
+    assert len(log.read_text().splitlines()) == 1
+
+
+class _FakeRing:
+    """An in-memory stand-in for the Keychain."""
+    priority = 5
+
+    def __init__(self):
+        self.items = {}
+
+    def get_password(self, service, account):
+        return self.items.get((service, account))
+
+    def set_password(self, service, account, password):
+        self.items[(service, account)] = password
+
+    def delete_password(self, service, account):
+        self.items.pop((service, account), None)
+
+
+def test_password_and_code_questions():
+    from editbrowser.backends import saved_passwords as sp
+
+    assert sp.is_password_question("Password:")
+    assert sp.is_password_question("ur1@claix's password:")
+    assert not sp.is_password_question("One-time password (OATH) for `ur1':")
+    assert not sp.is_password_question("Verification code:")
+    assert not sp.is_password_question("Enter passcode:")
+
+
+def test_remember_password_in_the_keychain(qapp, monkeypatch):
+    """qian 2026-12-17: "possibility to remember password?" Only when ticked, only
+    in the system's store, never a code; a refused saved password asks again."""
+    from editbrowser.backends import saved_passwords as sp
+    from editbrowser.widgets import sftp_login as sl
+
+    ring = _FakeRing()
+    monkeypatch.setattr(sp, "_ring", lambda: ring)
+    shown = []
+    plan = {"text": "pw1", "tick": True}
+
+    def fake_exec(d):
+        boxes = d.findChildren(sl.QCheckBox)
+        labels = [w.text() for w in d.findChildren(sl.QLabel)]
+        shown.append((bool(boxes), boxes[0].isChecked() if boxes else None, labels))
+        d.findChildren(sl.QLineEdit)[0].setText(plan["text"])
+        if boxes:
+            boxes[0].setChecked(plan["tick"])
+        return sl.Dialog.DialogCode.Accepted
+
+    monkeypatch.setattr(sl.Dialog, "exec", fake_exec)
+    sl._last_prompt.clear()
+    sl._used_saved.clear()
+    host = "ur1@claix"
+
+    def q(prompt):
+        return sf.Question(host=host, prompt=prompt, confirm=False)
+
+    # first time: the box is offered, off, and ticking it saves the password
+    assert sl.ask(q("Password:")) == "pw1"
+    assert shown[-1][0] and shown[-1][1] is False
+    assert ring.items == {(sp.SERVICE, host): "pw1"}
+    # a code is never saved and gets no box
+    assert sl.ask(q("One-time password (OATH) for `ur1':")) == "pw1"
+    assert shown[-1][0] is False
+    assert ring.items == {(sp.SERVICE, host): "pw1"}
+    # next sign-in: the saved password goes without a window
+    sl._last_prompt.clear()
+    n = len(shown)
+    assert sl.ask(q("Password:")) == "pw1"
+    assert len(shown) == n
+    # asked again at once: the server refused it, so the window shows (no loop)
+    plan["text"] = "pw2"
+    assert sl.ask(q("Password:")) == "pw2"
+    assert len(shown) == n + 1 and shown[-1][1] is True
+    assert any("saved password was not accepted" in t for t in shown[-1][2])
+    assert ring.items[(sp.SERVICE, host)] == "pw2"
+    # unticking forgets it
+    sl._used_saved.clear()
+    sl._last_prompt.clear()
+    ring.items[(sp.SERVICE, host)] = "pw2"
+    sl._used_saved[host] = __import__("time").monotonic()   # as if just refused
+    plan["tick"] = False
+    assert sl.ask(q("Password:")) == "pw2"
+    assert ring.items == {}
+    # no store on this computer: no box, nothing kept
+    monkeypatch.setattr(sp, "_ring", lambda: None)
+    sl._used_saved.clear()
+    sl._last_prompt.clear()
+    plan["tick"] = True
+    sl.ask(q("Password:"))
+    assert shown[-1][0] is False
+    sl._last_prompt.clear()
+    sl._used_saved.clear()
+
+
+def test_forget_a_saved_password_in_the_server_window(qapp, monkeypatch):
+    from editbrowser.backends import saved_passwords as sp
+    from editbrowser.widgets import sftp_login as sl
+
+    ring = _FakeRing()
+    ring.items[(sp.SERVICE, "ur1@claix")] = "pw"
+    monkeypatch.setattr(sp, "_ring", lambda: ring)
+    monkeypatch.setattr(sf, "ssh_hosts", lambda: [])
+    monkeypatch.setattr(sl.ServerFilesDialog, "_list_typed", lambda self: None)
+    d = sl.ServerFilesDialog(None, "tracks")
+    try:
+        d.server.setEditText("ur1@claix")
+        assert not d.saved_note.isHidden()
+        assert "Password saved in your" in d.saved_note.text()
+        d.saved_note.linkActivated.emit("forget")
+        assert ring.items == {} and d.saved_note.isHidden()
+        d.server.setEditText("other")
+        assert d.saved_note.isHidden()
+    finally:
+        d.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+def test_mac_keychain_through_the_security_program(tmp_path, monkeypatch):
+    """macOS keeps the password with the system's own security program, so no
+    extra package is needed (qian 2026-12-17: the box did not show); the
+    password never goes on its command line."""
+    from editbrowser.backends import saved_passwords as sp
+
+    store = tmp_path / "store"
+    args_log = tmp_path / "args"
+    fake = tmp_path / "security"
+    fake.write_text(f"""#!{sys.executable}
+import sys, json, pathlib
+store = pathlib.Path({str(store)!r}); log = pathlib.Path({str(args_log)!r})
+items = json.loads(store.read_text()) if store.exists() else {{}}
+a = sys.argv[1:]
+with log.open("a") as f: f.write(" ".join(a) + "\\n")
+def opt(xs, k): return xs[xs.index(k) + 1]
+if a == ["-i"]:
+    for line in sys.stdin.read().splitlines():
+        xs = line.split()
+        items[opt(xs, "-s") + "|" + opt(xs, "-a")] = bytes.fromhex(opt(xs, "-X")).decode()
+elif a[0] == "find-generic-password":
+    k = opt(a, "-s") + "|" + opt(a, "-a")
+    if k not in items: sys.exit(44)
+    v = items[k]
+    plain = v.isascii()                 # as macOS: other passwords come as hex
+    if "-g" in a:
+        print("password: " + (f'"{{v}}"' if plain else "0x" + v.encode().hex().upper()
+                              + ' "..."'), file=sys.stderr)
+    else:
+        print(v if plain else v.encode().hex())
+elif a[0] == "delete-generic-password":
+    items.pop(opt(a, "-s") + "|" + opt(a, "-a"), None)
+store.write_text(json.dumps(items))
+""")
+    fake.chmod(0o755)
+    monkeypatch.setattr(sp.sys, "platform", "darwin")
+    monkeypatch.setattr(sp.shutil, "which", lambda name: str(fake))
+    assert sp.available() and sp.store_name() == "Keychain"
+    pw = 'p@ss "word" with spaces\\ and ü'
+    assert sp.get("ur1@claix") is None
+    assert sp.save("ur1@claix", pw)
+    assert sp.get("ur1@claix") == pw
+    assert "p@ss" not in args_log.read_text()                 # never an argument
+    assert sp.save("ur1@claix", "abc123")                     # ASCII, looks like hex
+    assert sp.get("ur1@claix") == "abc123"
+    sp.forget("ur1@claix")
+    assert sp.get("ur1@claix") is None
+    assert not sp.save("bad name; rm", "x")                   # odd names refused
