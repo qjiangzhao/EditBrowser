@@ -10,6 +10,9 @@ EditBrowser is a desktop genome browser in which you can edit gene models.
   reads over each base.
 - **Edit where you look.** Drag exon edges, add, split or merge exons and transcripts,
   right in the browser.
+- **Open data where it lives.** Load genomes and tracks from public sources (UCSC,
+  GenArk, track hubs, any web address) or straight from your own server or cluster
+  over ssh, without downloading whole files.
 - **Curate as a team.** Share the work through a shared folder, with no server.
 
 It grew out of rvmap, the Map to Reference module of
@@ -51,6 +54,8 @@ It grew out of rvmap, the Map to Reference module of
   MAF genome alignments.
 - Genomes, tracks and track hubs from the web, by address or from the UCSC and GenArk
   genome lists.
+- Files on your own server or cluster (`sftp://` over ssh), with folder browsing and
+  bookmarks. Only the parts of indexed files you look at are read.
 - Several genomes as tabs of one window, and two genomes side by side with linked
   navigation.
 - Images of the view as PNG, PDF or SVG.
@@ -127,7 +132,7 @@ folder:
 ```bash
 ./EditBrowser.py                  # reopens the last tabs, or an empty window
 ./EditBrowser.py genome.fa        # a genome FASTA
-./EditBrowser.py session.xml      # a saved session (.xml or .rvgb)
+./EditBrowser.py my.ebsession     # a saved session (also IGV .xml, JBrowse 2 .jbrowse)
 ```
 
 On macOS you can also double-click `EditBrowser.command` in Finder, and on Windows
@@ -139,13 +144,30 @@ On macOS you can also double-click `EditBrowser.command` in Finder, and on Windo
   `.fai` index is made beside it the first time.
 - **Tracks**: File › Add tracks… or Tracks › Add track…, or drop files on the window.
   BAM files need a `.bai` or `.csi` index; Tools › samtools can sort and index them.
-- **From the web**: File › Open genome from the web… (⇧⌘O) takes a web address of a
-  FASTA, `.2bit`, assembly hub or UCSC link, or lets you pick a genome from the Common
-  genomes cards or search all UCSC and GenArk genomes. File › Add tracks from the web…
-  (⌥⌘O) adds track files and track hubs. Only the parts you look at are downloaded.
 
 For a BAM file, right-click the track for coverage, splice junctions and read
 options. Coverage is built once and kept beside the BAM as a bigWig file.
+
+### From the web or your own server
+
+File › Open from the web… (⇧⌘O), or the globe button in the top bar, opens one window
+with a **Genome** tab and a **Tracks** tab. Each tab has two parts:
+
+- **Public**: pick a genome from the Common genomes cards, search all UCSC and GenArk
+  genomes, browse their online tracks, or paste any web address of a FASTA, `.2bit`,
+  track file, track hub, assembly hub or UCSC link.
+- **Private, your own server (ssh)**: open genomes and tracks that sit on a server or
+  an HPC cluster, such as BAM files from a mapping run, without copying them first.
+  Pick a server (any host from your `~/.ssh/config`, or a new `name@server` address),
+  browse its folders, bookmark the ones you use, and add the files. Addresses look like
+  `sftp://name@server/path/to/reads.bam`. EditBrowser uses your own `ssh`, so your keys,
+  agent and jump hosts work as usual. When the server asks for a password or a one-time
+  code, a sign-in window asks you; these are never stored. Download… copies files and
+  their index files to your computer.
+
+For indexed files (BAM, bigWig, bigBed, tabix, indexed FASTA) only the parts you look
+at are fetched, and they are kept in a local cache, so going back to a place is fast.
+Nothing is ever written on the server.
 
 ## Move around
 
@@ -225,14 +247,15 @@ Help › Manual › Q&A: team gene curation answers the common questions.
 
 A session keeps the tracks, the place in view and the bookmarks. One is saved
 automatically beside the genome. File › Save Session… saves a named copy, by default
-as `<genome>_session.xml`, and the Sessions list in the Browse tab reopens it.
+as `<genome>_session.ebsession`, and the Sessions list in the Browse tab reopens it.
 
-Sessions work with IGV in both directions. When the genome is a file on your
-computer, the session is written in IGV's session format, so IGV opens it with the
-genome, the tracks it can read, the place in view and the bookmarks (as regions of
-interest). Settings only EditBrowser uses are kept in a part of the file that IGV
-ignores. File › Open Session… also opens sessions saved by IGV. A session whose
-genome comes from the web is kept in EditBrowser's own format.
+Sessions also work with IGV and JBrowse 2. Save Session… can write an IGV session
+(`.xml`) or a JBrowse 2 session (`.jbrowse`) instead. IGV and JBrowse open them with
+the tracks they can read, and EditBrowser reopens them in full, because its own
+settings are kept inside the file. File › Open Session… also opens sessions saved by
+IGV or JBrowse 2, and UCSC saved settings files. A session with files from your own
+server (`sftp://`) can only be saved as an EditBrowser session. Older `.ebgb` and
+`.rvgb` sessions still open.
 
 ## Help inside the app
 
@@ -251,8 +274,8 @@ Beside your data, never inside the original files:
 | File | When |
 | --- | --- |
 | `<genome>.fai` | opening a FASTA |
-| `<genome>_browser.rvgb` | the automatic session of a genome, in IGV's session format |
-| `<genome>_session.xml` | a session saved with File › Save Session…, opens in IGV too |
+| `<genome>_browser.ebsession` | the automatic session of a genome |
+| `<genome>_session.ebsession` (or `.xml`, `.jbrowse`) | a session saved with File › Save Session… |
 | `<bam>_rv.bw`, `<bam>_rv.junctions.bed` | coverage and splice junctions of a BAM |
 | `<name>.sorted.bam` and its index | converting SAM or CRAM |
 | `<name>.gb_curated.gff3` | the edit copy of an annotation |
