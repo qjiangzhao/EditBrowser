@@ -1067,11 +1067,7 @@ class TeamSafety:
         other = tf._read(mark)
         held = False
         if other and other.get("host") == me["host"] and other.get("pid") != me["pid"]:
-            try:
-                os.kill(int(other["pid"]), 0)       # that EditBrowser still runs
-                held = True
-            except (OSError, ValueError, TypeError):
-                held = False
+            held = tf.pid_alive(other["pid"]) is True     # that EditBrowser still runs
         if not held:
             try:
                 tf._write(mark, {**me, "at": tf.now()})

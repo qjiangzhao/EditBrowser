@@ -77,6 +77,41 @@ def _read(path: Path) -> dict:
     return got if isinstance(got, dict) else {}
 
 
+def pid_alive(pid: int) -> bool | None:
+    """True when process ``pid`` runs on this computer, False when it does not, None
+    when that cannot be told. Not os.kill(pid, 0) on Windows: there signal 0 is
+    CTRL_C_EVENT, which sends Ctrl+C to the whole console group instead of asking."""
+    import sys
+
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return None
+    if sys.platform == "win32":
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return True if k32.GetLastError() == 5 else False   # 5: access denied, runs
+        try:
+            code = ctypes.c_ulong()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return None
+            return code.value == 259                      # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
 def _dead_here(holder: dict) -> bool:
     """The lock's holder ran on this computer and is not running any more."""
     import socket
@@ -84,13 +119,7 @@ def _dead_here(holder: dict) -> bool:
     pid = holder.get("pid")
     if not pid or holder.get("machine") != socket.gethostname() or pid == os.getpid():
         return False
-    try:
-        os.kill(int(pid), 0)
-    except ProcessLookupError:
-        return True
-    except (OSError, ValueError, TypeError):
-        return False
-    return False
+    return pid_alive(pid) is False
 
 
 def conflicted_copies(shared: str | Path) -> list[Path]:

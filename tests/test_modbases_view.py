@@ -134,9 +134,11 @@ def test_modified_bases_are_red_unmodified_blue_and_the_menu_turns_them_off(qapp
     t = c.tracks[0]
     t.settings["show_mods"] = False
     c._tracks_changed()
-    for _ in range(20):
+    end = time.monotonic() + 10                 # redrawn in the background: on a busy
+    off = colours()                             # machine that takes longer
+    while near(off, red) and time.monotonic() < end:
         qapp.processEvents()
-        time.sleep(0.01)
-    off = colours()
+        time.sleep(0.05)
+        off = colours()
     assert not near(off, red)
     assert len(mb.MOD_COLORS) >= 3

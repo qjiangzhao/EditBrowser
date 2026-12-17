@@ -1081,7 +1081,7 @@ def test_member_row_role_beside_the_name_and_news_on_three_lines(qapp):
     r = tp.MemberRow(row)
     text = "2 new genes, 3 to confirm"        # no "synced just now" (qian 2026-11-26)
     assert r.news_text() == text and isinstance(r.news, tp.WrapLines)
-    r.resize(300, r.sizeHint().height())
+    r.resize(380, r.sizeHint().height())     # room to spare with wider fonts (Windows)
     r.show()
     qapp.processEvents()
     # the role is on the name's line, right after the name (not at the far right)

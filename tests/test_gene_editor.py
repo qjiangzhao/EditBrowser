@@ -2445,7 +2445,7 @@ def test_curate_page_says_how_to_start_without_an_editing_track(qapp, tmp_path):
         assert texts == ["Edit ann.gff3"]
         assert "Choose an annotation below" in g.empty.note.text()
         edit = next(b for b in g.empty.findChildren(QPushButton)
-                    if b.text() == "Edit ann.gff3")
+                    if getattr(b, "full_text", b.text)() == "Edit ann.gff3")
         edit.click()
         _wait(qapp, panel, 2)
         g.refresh()
