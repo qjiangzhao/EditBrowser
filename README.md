@@ -6,6 +6,12 @@
 
 EditBrowser is a desktop genome browser in which you can edit gene models.
 
+> [!IMPORTANT]
+> **We are looking for collaborators to test the gene editing module.** If you have a
+> gene curation project, **try EditBrowser on your own data and tell us what works and
+> what does not.** We provide user support while you test, and your feedback will
+> shape the module. The author list of our paper is still open.
+
 **Key features**
 
 
