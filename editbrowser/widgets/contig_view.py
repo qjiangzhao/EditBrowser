@@ -3392,7 +3392,7 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
             room = self.label_w - 12
             if getattr(self, "genome_online", False):
                 # a genome read from the web: "Online" in bold, as on its tracks (qian)
-                from editbrowser.widgets.genome_tracks_view import ONLINE
+                from editbrowser.widgets.genome_tracks_view import ONLINE, online_ink
 
                 bold = QFont(label_font)
                 bold.setBold(True)
@@ -3400,7 +3400,7 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
                 bw = QFontMetrics(bold).horizontalAdvance(ONLINE)
                 p.save()
                 p.setFont(bold)
-                p.setPen(self.palette().color(self.palette().ColorRole.PlaceholderText))
+                p.setPen(online_ink())       # blue, as on its tracks (qian 2026-12-18)
                 p.drawText(QRectF(self.label_w - 8 - bw, ys["reference"], bw, TRACK_H),
                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, ONLINE)
                 p.restore()
@@ -6674,7 +6674,8 @@ class ContigViewPanel(QWidget):
         if later is not None:
             seq = later
         elif ref is not None and e is not None and e.length <= self.BROWSER_SEQ_LIMIT:
-            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            from editbrowser.ui.busy_cursor import busy_cursor
+            QApplication.setOverrideCursor(busy_cursor())
             try:
                 seq = gt.fetch_sequence(ref, e)
             except OSError:

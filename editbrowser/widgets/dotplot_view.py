@@ -373,7 +373,8 @@ class DotPlotDialog(_base()):
         if not self._seq or self.region is None:
             return
         _name, start, end = self.region
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        from editbrowser.ui.busy_cursor import busy_cursor
+        QApplication.setOverrideCursor(busy_cursor())
         try:
             fwd, rev = dp.dot_counts(self._seq, word=self.word.value(), size=PLOT_CELLS,
                                      both_strands=self.both.isChecked())

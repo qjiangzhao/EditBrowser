@@ -6,14 +6,16 @@
 
 EditBrowser is a desktop genome browser in which you can edit gene models.
 
-- **Fast.** Scrolls and zooms smoothly, even through BAM files with more than 10,000
-  reads over each base.
-- **Edit where you look.** Drag exon edges, add, split or merge exons and transcripts,
-  right in the browser.
-- **Open data where it lives.** Load genomes and tracks from public sources (UCSC,
+**Key features**
+
+
+- **Super fast** Scrolls and zooms smoothly, even through very deep BAM files under a 1 Mbp view window.
+- **Edit gene model** Manual curation gene models
+- **Curate genes together with others** Share the work through a shared folder, with no server.
+- **Load online genomes** Load genomes and tracks from public sources (UCSC,
   GenArk, track hubs, any web address) or straight from your own server or cluster
   over ssh, without downloading whole files.
-- **Curate as a team.** Share the work through a shared folder, with no server.
+
 
 It grew out of rvmap, the Map to Reference module of
 [RepeatViewer](https://github.com/qjiangzhao/RepeatViewer). rvmap was written by
@@ -55,8 +57,8 @@ It grew out of rvmap, the Map to Reference module of
   MAF genome alignments.
 - Genomes, tracks and track hubs from the web, by address or from the UCSC and GenArk
   genome lists.
-- Files on your own server or cluster (`sftp://` over ssh), with folder browsing and
-  bookmarks. Only the parts of indexed files you look at are read.
+- Genomes and tracks loaded from your own server or cluster over ssh (`sftp://`), with
+  folder browsing and bookmarks. Only the parts of indexed files you look at are read.
 - Several genomes as tabs of one window, and two genomes side by side with linked
   navigation.
 - Images of the view as PNG, PDF or SVG.
@@ -80,31 +82,83 @@ the BAM and annotation files with your usual tools, then open them here.
 
 ## Install
 
-### Download the app (recommended)
+There are two ways: [install the pre-built app](#install-with-pre-built-binary-files)
+(nothing else to install), or [install from source](#install-from-source).
 
-Ready-made packages are on the
-[Releases page](https://github.com/qjiangzhao/EditBrowser/releases/latest). Nothing else
-needs to be installed.
+### Install with pre-built binary files
 
-| System | File | How to start |
+| Your computer | Download | Then |
 | --- | --- | --- |
-| macOS, Apple silicon | [EditBrowser-1.1.0-macOS-arm64.dmg](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-macOS-arm64.dmg) | Open the dmg and drag EditBrowser to Applications. The app is not signed, so the first time right-click it and choose Open. |
-| Windows, 64-bit | [EditBrowser-1.1.0-Windows-x64.zip](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-Windows-x64.zip) | Unzip it and run `EditBrowser.exe` in the `EditBrowser` folder. If Windows warns about an unknown publisher, choose More info, then Run anyway. |
-| Linux, x86_64 | [EditBrowser-1.1.0-x86_64.AppImage](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-x86_64.AppImage) | `chmod +x EditBrowser-*.AppImage`, then run it. Needs Rocky or RHEL 9, Ubuntu 22.04 or a newer system. Where FUSE is missing, run it with `--appimage-extract-and-run`. |
+| Mac with Apple silicon (M1 or newer) | [EditBrowser-1.1.0-macOS-arm64.dmg](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-macOS-arm64.dmg) | Open it and drag EditBrowser to Applications. The first time, right-click the app and choose Open (the app is not signed). |
+| Windows 10 or 11, 64-bit | [EditBrowser-1.1.0-Windows-x64.zip](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-Windows-x64.zip) | Unzip it and run `EditBrowser.exe`. If Windows warns about an unknown publisher, choose More info, then Run anyway. |
+| Linux, x86_64, glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Rocky or RHEL 9 and newer) | [EditBrowser-1.1.0-x86_64.AppImage](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-x86_64.AppImage) | `chmod +x EditBrowser-*.AppImage`, then run it. Where FUSE is missing (common on clusters), add `--appimage-extract-and-run`. |
 
-On an Intel Mac, install from source.
+On an Intel Mac or an older Linux (Ubuntu 20.04, CentOS 7, Rocky 8), install from
+source with conda.
 
-### From source
+Not sure which Linux you have? Run `ldd --version`: the first line ends with the glibc
+version.
 
-You need:
 
-- Python 3.10 or newer.
-- Git, to get the code.
-- Rust, to build the compiled helpers the app cannot run without. Install it from
-  [rustup.rs](https://rustup.rs). On Windows, also install the Visual Studio C++ build
-  tools that the Rust installer asks for.
+> **The apps are not signed.** EditBrowser is not registered with Apple or Microsoft,
+> so the first time you open it the system warns you and blocks it. This is expected;
+> allow it once and it opens normally afterwards:
+>
+> - **macOS**: Open System Settings › Privacy
+>   & Security, scroll down and click Open Anyway next to the EditBrowser message.
+>   Or run `xattr -dr com.apple.quarantine /Applications/EditBrowser.app` in a terminal.
+> - **Windows**: when "Windows protected your PC" appears, click More info, then
+>   Run anyway.
+> - **Linux**: no warning; just make the AppImage executable with `chmod +x`.
 
-Then get the code and start the app:
+
+
+### Install from source
+
+#### Install with conda
+
+Conda brings its own Python and Rust and needs no admin rights. You need
+[conda](https://docs.conda.io/projects/conda/en/latest/user-guide/install/) or
+[mamba](https://mamba.readthedocs.io) (Miniforge has both).
+
+Linux and macOS, in a terminal:
+
+```bash
+conda create -n editbrowser -c conda-forge python=3.11 rust git -y
+conda activate editbrowser
+git clone https://github.com/qjiangzhao/EditBrowser.git
+cd EditBrowser
+python EditBrowser.py
+```
+
+Windows: first install the
+[Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+(choose "Desktop development with C++"), which Rust needs. Then run the same lines in
+the Miniforge or Anaconda Prompt:
+
+```bat
+conda create -n editbrowser -c conda-forge python=3.11 rust git -y
+conda activate editbrowser
+git clone https://github.com/qjiangzhao/EditBrowser.git
+cd EditBrowser
+python EditBrowser.py
+```
+
+To start EditBrowser again later, on any system:
+
+```bash
+conda activate editbrowser
+cd EditBrowser
+python EditBrowser.py
+```
+
+#### Install without conda
+
+You need Python 3.10 or newer, Git, and Rust from [rustup.rs](https://rustup.rs).
+
+**Linux and macOS**: on Debian or Ubuntu also run `sudo apt install python3-venv`. On an
+Apple silicon Mac, use a native (arm64) Python; an Intel Python running under Rosetta
+is much slower.
 
 ```bash
 git clone https://github.com/qjiangzhao/EditBrowser.git
@@ -112,32 +166,9 @@ cd EditBrowser
 ./EditBrowser.py
 ```
 
-On Windows, double-click `EditBrowser.bat` instead of running `./EditBrowser.py`.
-
-The first start takes a few minutes. The launcher makes a Python environment in
-`.venv` inside the folder, installs PySide6, numpy and pysam into it, and builds the
-Rust helpers (`editbrowser_rs`) there. Later starts take a second or two. After an
-update that changes the Rust code, the launcher builds the helpers again by itself.
-
-If the Rust build fails, the app stops and says so. Install Rust, then start the app
-again (on macOS and Linux you can also run `rust/build.sh` by hand).
-
-On an Apple silicon Mac, start the app with a native (arm64) Python. An Intel Python
-running under Rosetta is much slower.
-
-## Start the app
-
-A downloaded app starts like any other program. From source, in the EditBrowser
-folder:
-
-```bash
-./EditBrowser.py                  # reopens the last tabs, or an empty window
-./EditBrowser.py genome.fa        # a genome FASTA
-./EditBrowser.py my.ebsession     # a saved session (also IGV .xml, JBrowse 2 .jbrowse)
-```
-
-On macOS you can also double-click `EditBrowser.command` in Finder, and on Windows
-`EditBrowser.bat`.
+**Windows**: also install the Visual Studio C++ build tools that the Rust installer
+asks for. Then get the code with `git clone https://github.com/qjiangzhao/EditBrowser.git`
+and double-click `EditBrowser.bat` in the EditBrowser folder.
 
 ## Open a genome and tracks
 

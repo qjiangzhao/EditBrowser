@@ -3282,7 +3282,8 @@ class TeamMenu(TeamMore):
 
     def _busy(self, work):
         """Run a step with a busy cursor; a refusal is shown, not raised."""
-        QGuiApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
+        from editbrowser.ui.busy_cursor import busy_cursor
+        QGuiApplication.setOverrideCursor(busy_cursor())
         try:
             return work(), None
         except (VCSError, OSError) as exc:

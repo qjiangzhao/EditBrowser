@@ -279,7 +279,8 @@ class ReportDialog(QDialog):
         self.repo, self.go_to = repo, go_to
         self.setWindowTitle("Curation report")
         self.resize(1080, 760)
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        from editbrowser.ui.busy_cursor import busy_cursor
+        QApplication.setOverrideCursor(busy_cursor())
         try:
             self.full = rp.build(repo, ref=ref)
         finally:

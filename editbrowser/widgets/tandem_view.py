@@ -371,7 +371,8 @@ class TandemDialog(_base()):
         if not seq:
             self._show(None, "The bases of this region could not be read.")
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        from editbrowser.ui.busy_cursor import busy_cursor
+        QApplication.setOverrideCursor(busy_cursor())
         try:
             result = td.analyse(seq)
         except td.TandemError as exc:

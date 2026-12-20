@@ -290,7 +290,8 @@ class TeamSafety:
         if token or quiet:
             return token
         end = time.monotonic() + LOCK_WAIT_S
-        QGuiApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
+        from editbrowser.ui.busy_cursor import busy_cursor
+        QGuiApplication.setOverrideCursor(busy_cursor())
         try:
             while not token and time.monotonic() < end:
                 QApplication.processEvents()

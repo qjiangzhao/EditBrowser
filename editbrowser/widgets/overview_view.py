@@ -371,7 +371,8 @@ class OverviewDialog(_base()):
         seqs.sort(key=lambda c: natural_key(c[0]))     # chr1, chr2 ... chr10 (qian)
         longest = max([length for _n, length in seqs] or [1])
         strips = []
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        from editbrowser.ui.busy_cursor import busy_cursor
+        QApplication.setOverrideCursor(busy_cursor())
         try:
             for key, name, color in self.chosen():
                 rows = {n: self._density(key, n, length, ov.bins_for(length, longest))

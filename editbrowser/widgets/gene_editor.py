@@ -3450,7 +3450,8 @@ class IsoformDialog(QDialog):
     def _recompute(self) -> None:
         if self.compute is None:
             return
-        QGuiApplication.setOverrideCursor(Qt.CursorShape.BusyCursor)
+        from editbrowser.ui.busy_cursor import busy_cursor
+        QGuiApplication.setOverrideCursor(busy_cursor())
         try:
             found = self.compute(self.chosen_sources())
         finally:
