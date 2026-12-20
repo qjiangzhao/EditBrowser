@@ -175,11 +175,15 @@ def _on_quit() -> None:
         sf.quit_all()
     except Exception:  # noqa: BLE001 - quitting goes on
         log.exception("Closing server connections")
+    import warnings
+
     for job in list(_threads):
-        try:
-            job.done.disconnect()
-        except (RuntimeError, TypeError):
-            pass
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")      # PySide warns when none is connected
+            try:
+                job.done.disconnect()
+            except (RuntimeError, TypeError):
+                pass
         job.wait(5000)
 
 
@@ -393,6 +397,7 @@ class _List(QThread):
     def run(self) -> None:
         t0 = time.monotonic()
         try:
+            sf.forget_down(self.url)           # asked for: try the server again
             url = sf.real_url(self.url)       # ~ and .. worked out by the server
             got = sf.listdir(url)
             key = sf.split(url).key

@@ -949,14 +949,82 @@ _CONNS_LOCK = threading.Lock()
 _START_LOCKS: dict[tuple, threading.Lock] = {}
 
 
+# servers that could not be reached lately: tracks do not try again for a while
+# (each try held a shared read worker up to 25 s, so local BAMs waited too and new
+# places stayed on "Loading reads…", qian 2026-12-20)
+DOWN_FOR = 60.0
+_DOWN: dict[tuple, tuple[float, str]] = {}
+_BACKGROUND: set = set()                 # servers being connected in the background
+
+
+def _down_error(t: Target):
+    hit = _DOWN.get(t.key)
+    if hit is None:
+        return None
+    until, text = hit
+    if time.monotonic() >= until:
+        _DOWN.pop(t.key, None)
+        return None
+    return _error(text, kind="unreachable")
+
+
+def forget_down(url: str) -> None:
+    """Try the server again at once (the person asked, e.g. listing its folders)."""
+    _DOWN.pop(split(url).key, None)
+
+
+def server_state(url: str) -> tuple[str, str]:
+    """("connected" | "connecting" | "down" | "", reason) for ``url``'s server."""
+    t = split(url)
+    c = _CONNS.get(t.key)
+    if c is not None and not c.dead:
+        return "connected", ""
+    err = _down_error(t)
+    if err is not None:
+        return "down", str(err)
+    if t.key in _BACKGROUND:
+        return "connecting", ""
+    return "", ""
+
+
+def connect_in_background(url: str, done=None) -> None:
+    """Open ``url``'s server in a thread of its own (once at a time), so no shared
+    worker waits on the network; ``done()`` is called when it ends either way."""
+    t = split(url)
+    with _CONNS_LOCK:
+        if t.key in _BACKGROUND:
+            return
+        _BACKGROUND.add(t.key)
+
+    def run() -> None:
+        try:
+            connection(t)
+        except Exception:  # noqa: BLE001 - kept in _DOWN, shown by the tracks
+            pass
+        finally:
+            with _CONNS_LOCK:
+                _BACKGROUND.discard(t.key)
+            if done is not None:
+                try:
+                    done()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    threading.Thread(target=run, name=f"sftp-connect-{t.host}", daemon=True).start()
+
+
 def connection(t: Target) -> Connection:
     """The live connection to ``t``'s server, opened (and signed in) when needed.
-    One sign-in at a time per server; others wait for it."""
+    One sign-in at a time per server; others wait for it. A server that could not
+    be reached in the last ``DOWN_FOR`` seconds fails at once."""
     with _CONNS_LOCK:
         c = _CONNS.get(t.key)
         if c is not None and not c.dead:
             return c
         lock = _START_LOCKS.setdefault(t.key, threading.Lock())
+    err = _down_error(t)
+    if err is not None:
+        raise err
     while not lock.acquire(timeout=0.1):
         if _quitting.is_set():
             raise _error("EditBrowser is closing.", kind="unreachable")
@@ -967,8 +1035,17 @@ def connection(t: Target) -> Connection:
             c = _CONNS.get(t.key)
             if c is not None and not c.dead:
                 return c
+        err = _down_error(t)              # the one before us just failed
+        if err is not None:
+            raise err
         c = Connection(t)
-        c.start()
+        try:
+            c.start()
+        except Exception as exc:
+            if not _quitting.is_set():
+                _DOWN[t.key] = (time.monotonic() + DOWN_FOR, str(exc))
+            raise
+        _DOWN.pop(t.key, None)
         with _CONNS_LOCK:
             _CONNS[t.key] = c
         return c

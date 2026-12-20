@@ -3228,10 +3228,16 @@ class GenomeTracksMixin:
         # from a coverage-only place used to block on the first decode per track.
         loaded = getattr(t, "loaded_near", None)
         req = getattr(t, "request_reads", None)
+        # an online track whose server is not connected says so, and asks for
+        # nothing until it is (qian 2026-12-20)
+        off = getattr(t, "offline_note", None)
+        offline = off() if off is not None else ""
+        if offline:
+            req = None
         if loaded is not None and not loaded(m.ref_id, a, b + 1):
             if req is not None:
                 req(m.ref_id, a, b + 1)
-            return "Loading reads…"
+            return offline or "Loading reads…"
         # While tiles are still arriving, do not grow the region just to decide.
         complete = getattr(t, "tile_complete", None)
         if complete is not None and not complete(m.ref_id, a, b + 1):
@@ -3239,7 +3245,7 @@ class GenomeTracksMixin:
                 req(m.ref_id, a, b + 1)
             count_fn = getattr(t, "count_loaded", None)
             if count_fn is not None and count_fn(m.ref_id, a, b + 1) <= 0:
-                return "Loading reads…"
+                return offline or "Loading reads…"
         return a, b
 
     def _kick_bam_reads(self) -> None:
@@ -7253,15 +7259,17 @@ class GenomeTracksMixin:
                 yy = y_ + 11 * j
                 x0 = 6.0
                 if text.startswith(ONLINE):
-                    # "Online" in bold (qian 2026-12-09), the rest as before
+                    # "Online" in bold blue (qian 2026-12-09, 2026-12-18), the rest as before
                     bold = QFont(small)
                     bold.setBold(True)
                     p.setFont(bold)
+                    p.setPen(online_ink())
                     p.drawText(QRectF(x0, yy, self.label_w - 10, 12),
                                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                                ONLINE)
                     x0 += QFontMetrics(bold).horizontalAdvance(ONLINE)
                     p.setFont(small)
+                    p.setPen(mid)
                     text = text[len(ONLINE):]
                 text = fm_small.elidedText(text, Qt.TextElideMode.ElideRight,
                                            int(room(yy + 1, yy + 11) - (x0 - 6)))
@@ -8404,6 +8412,14 @@ class _RegionChip(QWidget):
 
 
 ONLINE = "Online"        # the name cell's word for a track read from the web
+# its ink: the blue of the Online side tab, so the word stands out from the grey note
+# (qian 2026-12-18); a lighter blue in dark mode. Blue reads in both colour schemes.
+ONLINE_INK = ("#1f6fcc", "#6aa8ef")
+
+
+def online_ink() -> QColor:
+    """The colour "Online" is written in (light or dark page, read at paint time)."""
+    return QColor(_pal.pick(*ONLINE_INK))
 
 
 def _is_online(t) -> bool:

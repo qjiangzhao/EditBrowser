@@ -227,8 +227,54 @@ class WebBamTrack(gt.IndexedBamTrack):
         self.web = mirror
         super().__init__(path, reference_fasta=reference_fasta)
 
+    def offline_note(self) -> str:
+        """For the view, in place of "Loading reads…": the track's server is not
+        connected (pieces loaded before still show). "" when that is not the case."""
+        if not wf._sftp(self.web.url):
+            return ""
+        from . import sftp_files as sf
+
+        state, _why = sf.server_state(self.web.url)
+        host = sf.split(self.web.url).host
+        if state == "down":
+            return (f"No reads: online track, the server {host} is not connected. "
+                    "Places loaded before still show.")
+        if state == "connecting":
+            return f"Loading reads… (connecting to the server {host})"
+        return ""
+
+    def _needs_server(self, key: str, s: int, e: int) -> bool:
+        """The tile's pieces are not all here and its server is not connected: the
+        connection opens in a thread of its own, never in a shared read worker
+        (local tracks waited behind it, qian 2026-12-20)."""
+        if not wf._sftp(self.web.url):
+            return False
+        from . import sftp_files as sf
+
+        if sf.is_connected(self.web.url):
+            return False
+        ranges = self.web.region_ranges(key, s, e)
+        if ranges is not None and all(self.web.have(a, b) for a, b in ranges):
+            return False
+        if sf.server_state(self.web.url)[0] != "down":
+            sf.connect_in_background(self.web.url, self._connected)
+        return True
+
+    def _prefetch(self, key: str, t: int) -> None:
+        # no read worker is given a tile that would wait on an unconnected server
+        if t >= 0 and self._needs_server(key, t * self.TILE, (t + 1) * self.TILE):
+            return
+        super()._prefetch(key, t)
+
+    def _connected(self) -> None:
+        cb = self.on_tile_ready
+        if cb is not None:
+            cb()
+
     def _decode_tile(self, bam, key: str, t: int):
         s, e = t * self.TILE, (t + 1) * self.TILE
+        if self._needs_server(key, s, e):
+            raise wf.WebNotReady(f"{self.path.name}: the server is not connected")
         self.web.ensure_region(key, s, e, wait=True)
         try:
             return super()._decode_tile(bam, key, t)

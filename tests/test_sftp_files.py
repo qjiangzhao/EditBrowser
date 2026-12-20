@@ -984,3 +984,61 @@ def test_quitting_while_still_connecting_ends_everything(qapp, tmp_path, monkeyp
         d.close()
         sf.close_all()
         wf.set_cache_root(None)
+
+
+@needs_server
+def test_online_bam_without_its_server_says_so_and_holds_no_worker(server, monkeypatch):
+    """qian 2026-12-20: reopened without the server, new places of an online BAM
+    stayed on "Loading reads…" (and local BAMs too: every shared read worker
+    waited on the server). Now: no worker waits, the track says the server is not
+    connected, places loaded before still show."""
+    import time
+
+    pysam = pytest.importorskip("pysam")
+    root, base = server
+    bam = root / "r.bam"
+    header = {"HD": {"VN": "1.6", "SO": "coordinate"},
+              "SQ": [{"SN": "chr1", "LN": 3_000_000}]}
+    rng = np.random.default_rng(2)
+    with pysam.AlignmentFile(str(bam), "wb", header=header) as out:
+        for k in range(40_000):
+            a = pysam.AlignedSegment()
+            a.query_name = f"r{k}"
+            a.query_sequence = "".join(rng.choice(list("ACGT"), 100))
+            a.reference_id = 0
+            a.reference_start = k * 60
+            a.mapping_quality = 60
+            a.cigartuples = [(0, 100)]
+            out.write(a)
+    pysam.index(str(bam))
+    tr = wt.open_web_track(f"{base}/r.bam")
+    T = tr.TILE
+    assert not tr.web.complete
+    assert len(tr._decode_tile(None, "chr1", 2)[0]) > 0     # a place seen before
+    sf.close_all()                                          # the app was closed
+    monkeypatch.setenv("EDITBROWSER_SFTP_COMMAND", "false")  # no server now
+    tr.on_tile_ready = None
+    tr._prefetch("chr1", 80)                                # a new place
+    end = time.monotonic() + 10
+    while sf.server_state(tr.web.url)[0] in ("", "connecting") and time.monotonic() < end:
+        time.sleep(0.02)
+    assert sf.server_state(tr.web.url)[0] == "down"
+    assert ("chr1", 80) not in tr._pending                  # no read worker given it
+    note = tr.offline_note()
+    assert note.startswith("No reads: online track, the server testhost is not connected")
+    tr._prefetch("chr1", 81)                                # no new try while down
+    assert ("chr1", 81) not in tr._pending and not sf._BACKGROUND
+    assert len(tr._decode_tile(None, "chr1", 2)[0]) > 0     # loaded before: still shown
+    # the server back (and its window asked to list it): tiles load again
+    monkeypatch.setenv("EDITBROWSER_SFTP_COMMAND", f"{_sftp_server()} -d {root.as_posix()}")
+    sf.forget_down(tr.web.url)
+    assert tr.offline_note() == ""
+    got = None
+    end = time.monotonic() + 20
+    while got is None and time.monotonic() < end:
+        tr._prefetch("chr1", 80)                            # connects, then loads
+        fut = tr._pending.get(("chr1", 80))
+        got = fut.result(timeout=20) if fut is not None else tr._cache.get(("chr1", 80))
+        time.sleep(0.05)
+    assert got is not None and len(got[0]) > 0 and T * 80 < 3_000_000
+    sf._DOWN.clear()
