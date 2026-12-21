@@ -9,17 +9,15 @@ EditBrowser is a desktop genome browser in which you can edit gene models.
 > [!IMPORTANT]
 > **We are looking for collaborators to test the gene editing module.** If you have a
 > gene curation project, **try EditBrowser on your own data and tell us what works and
-> what does not.** We provide user support while you test, and your feedback will
-> shape the module. The author list of our paper is still open.
+> what does not.** We provide user support while you test. The author list of our paper is still open.
 
 **Key features**
 
 
 - **Super fast** Scrolls and zooms smoothly, even through very deep BAM files under a 1 Mbp view window.
-- **Edit gene model** Manual curation gene models
-- **Curate genes together with others** Share the work through a shared folder, with no server.
-- **Load online genomes** Load genomes and tracks from public sources (UCSC,
-  GenArk, track hubs, any web address) or straight from your own server or cluster
+- **Edit gene model** Manual curation of gene models
+- **Curate genes together with others** Share the work through a shared folder.
+- **Load online genomes** Load genomes and tracks from public sources or straight from your own server or cluster
   over ssh, without downloading whole files.
 
 
@@ -54,20 +52,11 @@ It grew out of rvmap, the Map to Reference module of
 - Annotations as GFF3, GTF, BED, bigBed and bigGenePred, also bgzip-compressed and
   indexed with tabix.
 - Short-read and long-read alignments (BAM; SAM and CRAM are converted to BAM).
-  Reading, laying out and drawing the reads is done in compiled Rust, so BAM files with
-  more than 10,000 reads over each base still scroll smoothly. Mismatches, insertions,
-  deletions and splices show at any zoom.
 - Coverage (bigWig, bedGraph), variants (VCF), ChIP-seq peaks (narrowPeak, broadPeak,
-  gappedPeak), methylation (bedMethyl, and base modifications in BAM files), repeats
-  (RepeatMasker `.out`, coloured by TE class), PAF and BLAST tabular alignments, and
+  gappedPeak), methylation (bedMethyl, and base modifications in BAM files), PAF and BLAST tabular alignments, and
   MAF genome alignments.
-- Genomes, tracks and track hubs from the web, by address or from the UCSC and GenArk
-  genome lists.
-- Genomes and tracks loaded from your own server or cluster over ssh (`sftp://`), with
-  folder browsing and bookmarks. Only the parts of indexed files you look at are read.
-- Several genomes as tabs of one window, and two genomes side by side with linked
-  navigation.
-- Images of the view as PNG, PDF or SVG.
+- Repeats (RepeatMasker `.out`, coloured by TE order).
+- Genomes and tracks loaded from your own server or cluster over ssh (`sftp://`).
 
 **Gene Edit**
 
@@ -75,13 +64,9 @@ It grew out of rvmap, the Map to Reference module of
   a copy; the original file is never changed.
 - Drag exon edges (they snap to read and annotation evidence), add, delete, split and
   merge exons, add transcripts and genes, set or predict the CDS.
-- Suggested fixes from RNA-seq reads, isoforms predicted from the reads, and models
-  from other annotation tracks, each applied with a double-click.
-- Checks on every transcript: splice sites, CDS frame, start and stop codons, read
-  support, protein matches (miniprot) and BUSCO genes.
-- Undo, redo and a full edit history per gene, kept across restarts and crashes.
+- Suggested fixes from RNA-seq reads, isoforms predicted from the reads.
 - Team curation through a shared folder (for example Dropbox or a network drive), with
-  no server and no accounts.
+  no server required.
 
 EditBrowser does not map reads, assemble genomes or predict genes from scratch. Make
 the BAM and annotation files with your usual tools, then open them here.
@@ -99,11 +84,9 @@ There are two ways: [install the pre-built app](#install-with-pre-built-binary-f
 | Windows 10 or 11, 64-bit | [EditBrowser-1.1.0-Windows-x64.zip](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-Windows-x64.zip) | Unzip it and run `EditBrowser.exe`. If Windows warns about an unknown publisher, choose More info, then Run anyway. |
 | Linux, x86_64, glibc 2.34 or newer (Ubuntu 22.04, Debian 12, Rocky or RHEL 9 and newer) | [EditBrowser-1.1.0-x86_64.AppImage](https://github.com/qjiangzhao/EditBrowser/releases/download/v1.1.0/EditBrowser-1.1.0-x86_64.AppImage) | `chmod +x EditBrowser-*.AppImage`, then run it. Where FUSE is missing (common on clusters), add `--appimage-extract-and-run`. |
 
-On an Intel Mac or an older Linux (Ubuntu 20.04, CentOS 7, Rocky 8), install from
-source with conda.
+On an Intel Mac or an older Linux (Ubuntu 20.04, CentOS 7, Rocky 8), install from source.
 
-Not sure which Linux you have? Run `ldd --version`: the first line ends with the glibc
-version.
+Not sure which Linux you have? Run `ldd --version`: the first line ends with the glibc version.
 
 
 > **The apps are not signed.** EditBrowser is not registered with Apple or Microsoft,
@@ -117,17 +100,15 @@ version.
 >   Run anyway.
 > - **Linux**: no warning; just make the AppImage executable with `chmod +x`.
 
-
-
 ### Install from source
 
 #### Install with conda
 
 Conda brings its own Python and Rust and needs no admin rights. You need
-[conda](https://docs.conda.io/projects/conda/en/latest/user-guide/install/) or
-[mamba](https://mamba.readthedocs.io) (Miniforge has both).
+[conda](https://docs.conda.io/projects/conda/en/latest/user-guide/install/)
 
-Linux and macOS, in a terminal:
+
+For Linux and macOS, in a terminal:
 
 ```bash
 conda create -n editbrowser -c conda-forge python=3.11 rust git -y
@@ -137,7 +118,7 @@ cd EditBrowser
 python EditBrowser.py
 ```
 
-Windows: first install the
+For Windows: first install the
 [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
 (choose "Desktop development with C++"), which Rust needs. Then run the same lines in
 the Miniforge or Anaconda Prompt:
@@ -146,14 +127,6 @@ the Miniforge or Anaconda Prompt:
 conda create -n editbrowser -c conda-forge python=3.11 rust git -y
 conda activate editbrowser
 git clone https://github.com/qjiangzhao/EditBrowser.git
-cd EditBrowser
-python EditBrowser.py
-```
-
-To start EditBrowser again later, on any system:
-
-```bash
-conda activate editbrowser
 cd EditBrowser
 python EditBrowser.py
 ```
@@ -211,16 +184,6 @@ Nothing is ever written on the server.
   <img src="docs/images/web_windows.png" alt="Left: the Open from the web window with common genomes (Public), your own server (Private) and an address box. Right: the Files on a server window." width="100%">
 </p>
 
-## Move around
-
-- Scroll or pinch to zoom at the mouse. Swipe sideways, or hold Alt (⌥) and scroll, to
-  move along the sequence. Double-click to zoom in.
-- Type a position (`chr1:10,000-20,000`) or a gene name in the position box at the top.
-- Drag on the ruler to mark a region; press S to zoom to it, B to bookmark it.
-- The side panel on the right has tabs for Browse (genome, tracks, sessions),
-  Bookmarks, Display (read layout, colours, marks on reads), Find (names and sequence),
-  Curate and Team. ⌘1 to ⌘6 switch between them.
-- Hover anything for details. Right-click a track, read or feature for its options.
 
 ## Edit gene models
 
