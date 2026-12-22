@@ -1,5 +1,5 @@
-"""Reads drawn on the GPU (Display > Draw reads on the GPU): the switch, the CPU
-fallback where no GPU can be used, and the read instances the GPU is given.
+"""Reads drawn on the GPU (Settings > Graphics > Use GPU acceleration): the switch,
+the CPU fallback where no GPU can be used, and the read instances the GPU is given.
 
 The GPU picture itself needs a real window system: run
 ``EDITBROWSER_GPU_PICTURE=1 xvfb-run -a python -m pytest tests/test_gpu_reads.py``
@@ -29,9 +29,11 @@ def test_switch_is_saved_and_offscreen_keeps_the_cpu_view(qapp, genome, tmp_path
     monkeypatch.setattr(gc, "default_on", lambda: False)
     _session, panel = _open_bam(qapp, genome, _snp_bam(tmp_path))
     c = panel.canvas
-    box = panel.layout_panel.gpu_reads
-    assert not box.isChecked() and not gc.wanted()
-    box.setChecked(True)
+    from editbrowser.widgets import contig_view as cv
+
+    assert not gc.wanted()
+    assert not hasattr(panel.layout_panel, "gpu_reads")   # Settings > Graphics only
+    cv.apply_gpu_reads(True)
     assert QSettings().value(gc.SETTING) in (True, "true")
     assert gc.wanted()
     # no GPU window here: the view stays as it was and still draws reads
@@ -39,7 +41,7 @@ def test_switch_is_saved_and_offscreen_keeps_the_cpu_view(qapp, genome, tmp_path
     c.show_range(90, 230)
     _wait_reads(qapp, c)
     assert not c.grab().isNull()
-    box.setChecked(False)
+    cv.apply_gpu_reads(False)
     assert not gc.wanted()
 
 
@@ -73,7 +75,7 @@ def test_env_wins_over_the_setting(qapp, monkeypatch):
     assert not gc.enabled()            # offscreen: never tried
 
 
-def test_settings_graphics_switch_keeps_display_in_step_and_names_the_card(
+def test_settings_graphics_switch_is_saved_and_names_the_card(
         qapp, genome, tmp_path, monkeypatch):
     """The switch is saved and used from the next start (switching a wide, deep view
     live froze the window, qian 2026-12-16): open views keep their drawing, the grey
@@ -93,12 +95,10 @@ def test_settings_graphics_switch_keeps_display_in_step_and_names_the_card(
     w = sw.show_settings(None)
     try:
         assert w.gpu.isChecked() and w.gpu.isEnabled()          # on by default
-        assert panel.layout_panel.gpu_reads.isChecked()
         assert "named here" in w.gpu_note.text()
         vp = panel.canvas.viewport()
         w.gpu.setChecked(False)
         assert QSettings().value(gc.SETTING) in (False, "false")
-        assert not panel.layout_panel.gpu_reads.isChecked()
         assert panel.canvas.viewport() is vp                    # nothing switched live
         assert w.restart_needed() and w.gpu_note.isHidden()
         qapp.processEvents()
@@ -107,7 +107,7 @@ def test_settings_graphics_switch_keeps_display_in_step_and_names_the_card(
         views[:] = [False]                                      # after a restart
         w.sync_gpu()
         assert w.gpu_note.isHidden()                            # off: nothing to say
-        panel.layout_panel.gpu_reads.setChecked(True)           # Display > ... back on
+        w.gpu.setChecked(True)                                  # back on
         assert w.gpu.isChecked() and gc.wanted()
         assert w.restart_needed() and w.gpu_note.isHidden()
         views[:] = [True]

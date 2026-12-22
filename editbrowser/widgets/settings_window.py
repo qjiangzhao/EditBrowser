@@ -2,8 +2,8 @@
 what is set once for every genome (qian 2026-12-11, 2026-12-13): Appearance as
 RepeatViewer's Settings > Appearance, Reads (Scroll wait, and Reads up to, Max reads and
 the mark sizes, which the Display tab shows too, kept in step, qian 2026-12-14), Graphics
-(GPU acceleration, on by default, with the graphics card in use in grey; Display >
-Draw reads on the GPU kept in step, qian 2026-12-16) and Memory (unloading hidden tabs,
+(GPU acceleration, on by default, with the graphics card in use in grey, qian
+2026-12-16; the one GPU switch, qian 2026-12-22) and Memory (unloading hidden tabs,
 from View).
 
 Theme: Same as system / Light / Dark. Background: the colour of the side panel, top

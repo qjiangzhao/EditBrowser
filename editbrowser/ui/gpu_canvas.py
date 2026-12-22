@@ -77,7 +77,7 @@ GPU_CACHE_BYTES = 192_000_000     # read geometry kept on the GPU
 _UBUF_SIZE = 64 + 16 + 16
 
 
-SETTING = "display/gpu_reads"      # Display > Draw reads on the GPU
+SETTING = "display/gpu_reads"      # Settings > Graphics > Use GPU acceleration
 
 
 def default_on() -> bool:

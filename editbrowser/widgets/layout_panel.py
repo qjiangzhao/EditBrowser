@@ -53,9 +53,6 @@ DISPLAY_HELP = (
     "<br><b>Row spacing</b>: the gap between rows of an annotation track."
     "<br><b>Strand + / −</b>: the colours of genes on the + and − strand in the "
     "editing track. Click one to change it."
-    "<br><b>Draw reads on the GPU</b>: reads are kept on the graphics card, so "
-    "zooming and scrolling only move the picture; the usual drawing is used when "
-    "the graphics card cannot be."
     "<br><b>Reads up to</b>: the widest view that shows reads and splice junctions "
     "from reads; wider views show the coverage only."
     "<br><b>Max reads</b>: the most reads one view may hold, in thousands; where there "
@@ -125,7 +122,6 @@ class LayoutPanel(QWidget):
     readLimitsChanged = Signal(int, int)   # widest view (kb), max reads (thousands)
     marksChanged = Signal(dict)   # Show mismatches / insertions, Mismatches kb, Min indel
     colorSchemeChanged = Signal(str)   # editbrowser.ui.palette scheme name
-    gpuReadsChanged = Signal(bool)   # Draw reads on the GPU
 
     def __init__(self, style: dict | None = None, parent=None) -> None:
         super().__init__(parent)
@@ -223,16 +219,6 @@ class LayoutPanel(QWidget):
             "(scroll follows bake speed); 0 %: never waits. Does not change how "
             "many reads are packed in a still view.")
         form.addRow("Scroll wait", self.scroll_reads)
-        self.gpu_reads = QCheckBox("Draw reads on the GPU", self)
-        self.gpu_reads.toggled.connect(
-            lambda on: None if self._filling else self.gpuReadsChanged.emit(bool(on)))
-        self._hints.bind(
-            self.gpu_reads,
-            "Reads are kept on the graphics card, so zooming and scrolling only move "
-            "the picture instead of drawing the reads again. Falls back to the usual "
-            "drawing when the graphics card cannot be used. Saved images are drawn "
-            "the usual way.")
-        form.addRow("", self.gpu_reads)
         self.read_window = NoWheelSpinBox(self)
         self.read_window.setRange(10, 2000)
         self.read_window.setSingleStep(50)
@@ -466,13 +452,6 @@ class LayoutPanel(QWidget):
         self._filling = True
         try:
             self.scroll_reads.setValue(int(pct))
-        finally:
-            self._filling = False
-
-    def set_gpu_reads(self, on: bool) -> None:
-        self._filling = True
-        try:
-            self.gpu_reads.setChecked(bool(on))
         finally:
             self._filling = False
 
