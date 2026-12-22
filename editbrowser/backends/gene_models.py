@@ -1,8 +1,8 @@
 """Gene models that can be edited: read a GFF3 / GTF, change exons, CDS and transcripts,
 undo, and write a GFF3 again.
 
-The file being curated is a working copy (``<name>.gb_curated.gff3``; older copies
-are ``<name>.curated.gff3``); the annotation it
+The file being curated is a working copy (``<name>.eb_curated.gff3``; older copies
+are ``<name>.gb_curated.gff3`` or ``<name>.curated.gff3``); the annotation it
 came from is never touched. A gene nobody edited is written back line for line, and
 everything that is not a gene model (repeats, regions, comments) stays where it was.
 
@@ -65,9 +65,9 @@ ANNOTATION_TYPES = (
     ("Transposable element gene", "transposable_element_gene", "mRNA", True),
 )
 MIN_INTRON = 10            # Make intron: the shortest intron it makes
-CURATED_SUFFIX = ".gb_curated.gff3"  # the working copy (qian 2026-12-05)
-OLD_CURATED_SUFFIXES = (".curated.gff3",)      # working copies made before 2026-12-05
-CURATED_MARKS = (".gb_curated.", ".curated.")  # where a member's name goes (team)
+CURATED_SUFFIX = ".eb_curated.gff3"  # the working copy (qian 2026-12-21)
+OLD_CURATED_SUFFIXES = (".gb_curated.gff3", ".curated.gff3")  # copies made before 2026-12-21 / 2026-12-05
+CURATED_MARKS = (".eb_curated.", ".gb_curated.", ".curated.")  # where a member's name goes (team)
 TRACK_SUFFIX = "(editing)"
 JOURNAL_SUFFIX = "_history_db.sqlite"  # the edit history lives here (SQLite)
 OLD_GVCS_SUFFIX = ".gvcs"            # its name before 2026-12-05 (renamed when met)
@@ -2800,12 +2800,12 @@ def blocks_of(item, min_intron: int = gt.MIN_INTRON) -> list[tuple[int, int]]:
 
 
 def is_curated_name(path) -> bool:
-    """A working copy's file name (new <name>.gb_curated.gff3 or old .curated.gff3)."""
+    """A working copy's file name (new <name>.eb_curated.gff3 or old .gb_curated/.curated.gff3)."""
     return Path(path).name.endswith((CURATED_SUFFIX, *OLD_CURATED_SUFFIXES))
 
 
 def curated_stem(name: str) -> str:
-    """``ann`` for ann.gb_curated.gff3 or ann.curated.gff3; the name itself otherwise."""
+    """``ann`` for ann.eb_curated.gff3 (or old ann.gb_curated / ann.curated.gff3); the name itself otherwise."""
     for end in (CURATED_SUFFIX, *OLD_CURATED_SUFFIXES):
         if name.endswith(end):
             return name[: -len(end)]
@@ -2813,7 +2813,7 @@ def curated_stem(name: str) -> str:
 
 
 def curated_mark(name: str) -> int:
-    """Where ".gb_curated." (or the old ".curated.") starts in ``name``; -1: none."""
+    """Where ".eb_curated." (or the old ".gb_curated." / ".curated.") starts in ``name``; -1: none."""
     for mark in CURATED_MARKS:
         if mark in name:
             return name.index(mark)

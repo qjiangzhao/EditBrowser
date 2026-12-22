@@ -10,7 +10,7 @@ from tests.test_genome_vcs import GFF, edit
 
 
 def _ann(tmp_path) -> Path:
-    p = tmp_path / "a" / "genes.gb_curated.gff3"
+    p = tmp_path / "a" / "genes.eb_curated.gff3"
     p.parent.mkdir(parents=True)
     p.write_text(GFF)
     return p

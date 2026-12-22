@@ -1212,8 +1212,7 @@ def _clear(genomes: bool) -> None:
     """Drop data of every mirror (open ones keep their files, so readers stay valid)."""
     folder = wf.tracks_dir()
     if folder.is_dir():
-        for meta in folder.glob("*/*.gbweb"):
-            data = meta.with_name(meta.name[:-len(".gbweb")])
+        for data in wf.cached_files(folder):
             m = wf.mirror_for(data)
             if m is not None:
                 m.drop_data()
@@ -2566,7 +2565,7 @@ def _whole_copy(url: str, size: int | None) -> Path | None:
     """The cached copy of ``url`` when it holds the whole file already."""
     p = wf.mirror_path(url)
     try:
-        parts = p.with_name(p.name + ".gbweb.parts")
+        parts = wf.parts_path(p)
         if size and p.is_file() and p.stat().st_size == size and not parts.exists():
             return p
         if parts.exists():

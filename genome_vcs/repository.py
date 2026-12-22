@@ -397,7 +397,7 @@ class Repository:
              message: str = "Start curation", file_name: str = "") -> "Repository":
         """A repository for the annotation ``working``, next to it, with a first commit
         of the file as it is. ``file_name``: the team's name of the annotation when the
-        local file carries the member's name (bgh.Anna.gb_curated.gff3)."""
+        local file carries the member's name (bgh.Anna.eb_curated.gff3)."""
         working = Path(working)
         repo = cls.create(cls.path_for(working), name=file_name or working.name)
         repo._set("meta", "file_name", file_name or working.name)

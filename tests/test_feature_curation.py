@@ -36,7 +36,7 @@ def test_working_copy_of_a_repeat_file_opens_in_the_gene_editor(tmp_path):
     with pytest.raises(gt.TrackError):
         gm.GeneDocument(src, journal=False)               # as before: no gene models
     target = gm.start_curation(src)
-    assert target.name == "rep.out.gb_curated.gff3" and fc.is_wrapped(target)
+    assert target.name == "rep.out.eb_curated.gff3" and fc.is_wrapped(target)
     assert not fc.is_wrapped(src) and src.read_text() == REPEATMASKER   # untouched
     doc = gm.GeneDocument(target, journal=False)
     assert len(doc.genes) == 3 and doc.seqids() == ["chr1", "chr2"]
@@ -135,7 +135,7 @@ def test_edit_button_on_a_repeat_track_opens_it_for_editing(qapp, tmp_path):
     wait(2)
     edit = [t for t in panel.canvas.tracks if getattr(t, "editable", False)]
     assert len(edit) == 1 and len(edit[0].doc.genes) == 3
-    assert edit[0].path.name == "rep.out.gb_curated.gff3" and src.read_text() == REPEATMASKER
+    assert edit[0].path.name == "rep.out.eb_curated.gff3" and src.read_text() == REPEATMASKER
     assert not panel.grab().toImage().isNull()
     panel.close()
 

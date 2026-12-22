@@ -1374,7 +1374,7 @@ MANUAL = [
     ("Curate gene models", "Fix genes on the editing track", [
         ("1. Start editing",
          "Curate › Edit gene models and pick the annotation track. Your edits go to "
-         "a copy beside it (<name>.gb_curated.gff3); the original file is never "
+         "a copy beside it (<name>.eb_curated.gff3); the original file is never "
          "changed. Load RNA-seq BAMs and protein alignments too: they are the "
          "evidence the checks use."),
         ("2. Find the genes to fix",
@@ -1481,9 +1481,11 @@ MANUAL = [
     ]),
     ("Q&A: gene curation", "Short answers", [
         ("Which files does the gene editor make?",
-         "Beside the annotation: <name>.gb_curated.gff3, your edit copy, and "
+         "Beside the annotation: <name>.eb_curated.gff3, your edit copy, and "
          "<file>_history_db.sqlite, which keeps every edit. Keep the two together. "
-         "A team also has <team>_team_history_db.sqlite in the shared folder."),
+         "A team also has <team>_team_history_db.sqlite in the shared folder. "
+         "Copies made before 21 Dec 2026 (<name>.gb_curated.gff3) still open and "
+         "keep their name."),
         ("What do the marks and warnings mean?",
          "Help › Colours, symbols and checks lists every mark (○ approved, ✕ "
          "problem, □ worth a look, △ isoform from reads) and every check."),

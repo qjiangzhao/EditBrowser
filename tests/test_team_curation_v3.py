@@ -15,7 +15,7 @@ from tests.test_genome_vcs import GFF, edit
 
 @pytest.fixture
 def ann(tmp_path):
-    p = tmp_path / "a" / "genes.gb_curated.gff3"
+    p = tmp_path / "a" / "genes.eb_curated.gff3"
     p.parent.mkdir()
     p.write_text(GFF)
     return p

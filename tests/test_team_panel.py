@@ -687,7 +687,7 @@ def test_start_a_team_in_your_own_empty_folder(qapp, tmp_path, monkeypatch):
     p.genes.team.setup()
     tt._wait(qapp, p, 2)
     t2 = p.genes.track()
-    assert t2.path == own / "ann.Bob.gb_curated.gff3"           # the member's name in it
+    assert t2.path == own / "ann.Bob.eb_curated.gff3"           # the member's name in it
     assert Path(str(t2.path) + "_history_db.sqlite").is_file()
     assert first.read_text() == before and not Path(str(first) + "_history_db.sqlite").exists()
     repo = Repository.find(t2.path)
@@ -699,8 +699,8 @@ def test_start_a_team_in_your_own_empty_folder(qapp, tmp_path, monkeypatch):
 def test_member_file_names():
     from editbrowser.widgets.team_ui import member_file_name
 
-    assert member_file_name("bgh_dh14_v4.gb_curated.gff3", "Jiangzhao") == \
-        "bgh_dh14_v4.Jiangzhao.gb_curated.gff3"
+    assert member_file_name("bgh_dh14_v4.eb_curated.gff3", "Jiangzhao") == \
+        "bgh_dh14_v4.Jiangzhao.eb_curated.gff3"
     assert member_file_name("ann.gff3", "Anna") == "ann.Anna.gff3"
     assert member_file_name("ann.Anna.gff3", "Anna") == "ann.Anna.gff3"
 
@@ -774,9 +774,9 @@ def test_the_new_shared_file_window_says_what_it_is_made_from(qapp):
     from editbrowser.widgets import team_ui
 
     d = team_ui.NameDialog(None, "New shared file", "", ask_name=False,
-                           shared_stem="bgh", made_from="bgh.Kallex.gb_curated.gff3.gvcs")
+                           shared_stem="bgh", made_from="bgh.Kallex.eb_curated.gff3.gvcs")
     text = " ".join(x.text() for x in d.findChildren(QLabel))
-    assert "made from your local database (bgh.Kallex.gb_curated.gff3.gvcs)" in text
+    assert "made from your local database (bgh.Kallex.eb_curated.gff3.gvcs)" in text
     assert "members, roles, blocks, approvals" in text
     d2 = team_ui.NameDialog(None, "Make it a team", "", ask_name=False, shared_stem="bgh")
     assert "local database" not in " ".join(x.text() for x in d2.findChildren(QLabel))
@@ -1439,7 +1439,7 @@ def test_view_and_edit_asks_before_opening_a_team_copy(qapp, tmp_path, monkeypat
     team = alice.genes.team
     mine = Path(alice.genes.track().path)               # Alice's copy of the team
     assert team._team_copy(mine) == ("Alice", str(shared))
-    plain = tmp_path / "plain" / "ann.gb_curated.gff3"
+    plain = tmp_path / "plain" / "ann.eb_curated.gff3"
     plain.parent.mkdir()
     plain.write_text(mine.read_text())
     assert team._team_copy(plain) is None
@@ -1454,7 +1454,7 @@ def test_view_and_edit_asks_before_opening_a_team_copy(qapp, tmp_path, monkeypat
     texts = [b.text() for b in box.buttons()]
     assert "Edit a new copy" in texts and "Open the team copy" in texts
     assert "another name" in box.informativeText() and "solo" not in box.informativeText()
-    named = mine.with_name("mine.gb_curated.gff3")
+    named = mine.with_name("mine.eb_curated.gff3")
     monkeypatch.setattr(team, "ask_copy_name", lambda target: named)
     for want, out in (("Edit a new copy", named), ("Open the team copy", mine)):
         monkeypatch.setattr(team_more.QMessageBox, "clickedButton", lambda b, w=want: next(
@@ -1474,12 +1474,12 @@ def test_a_new_copy_asks_for_a_free_name(qapp, tmp_path):
 
     old = tmp_path / "ann.curated.gff3"                 # a copy made before 5 Dec
     old.write_text("##gff-version 3\n")
-    taken = tmp_path / "ann_2.gb_curated.gff3"
+    taken = tmp_path / "ann_2.eb_curated.gff3"
     taken.write_text("##gff-version 3\n")
-    assert TeamMore.free_copy_name(old) == tmp_path / "ann_3.gb_curated.gff3"
+    assert TeamMore.free_copy_name(old) == tmp_path / "ann_3.eb_curated.gff3"
     assert TeamMore.copy_path_for(tmp_path, "mine") == (
-        tmp_path / "mine.gb_curated.gff3", "")
-    assert TeamMore.copy_path_for(tmp_path, "mine.gff3")[0].name == "mine.gb_curated.gff3"
+        tmp_path / "mine.eb_curated.gff3", "")
+    assert TeamMore.copy_path_for(tmp_path, "mine.gff3")[0].name == "mine.eb_curated.gff3"
     assert TeamMore.copy_path_for(tmp_path, "x.curated.gff3")[0].name == "x.curated.gff3"
     for bad in ("", "  ", "a/b", ".hidden", "ann_2", "ann.curated.gff3"):
         path, why = TeamMore.copy_path_for(tmp_path, bad)
@@ -1487,7 +1487,7 @@ def test_a_new_copy_asks_for_a_free_name(qapp, tmp_path):
     assert "already exists" in TeamMore.copy_path_for(tmp_path, "ann_2")[1]
     assert gm.is_curated_name(TeamMore.free_copy_name(old))
     # an old ".solo" copy is still a working copy
-    assert gm.is_working_copy(tmp_path / "ann.solo.gb_curated.gff3")
+    assert gm.is_working_copy(tmp_path / "ann.solo.gb_curated.gff3")  # old name
 
     team = TeamMore.__new__(TeamMore)
     team.owner = QWidget()
@@ -1512,9 +1512,9 @@ def test_a_new_copy_asks_for_a_free_name(qapp, tmp_path):
 
     QTimer.singleShot(0, lambda: answer([None]))
     assert team.ask_copy_name(old) is None              # Cancel: nothing made
-    assert seen.pop(0) == ("ann_3.gb_curated.gff3", "ann_3")
+    assert seen.pop(0) == ("ann_3.eb_curated.gff3", "ann_3")
     QTimer.singleShot(0, lambda: answer(["ann_2", "mine"]))
-    assert team.ask_copy_name(old) == tmp_path / "mine.gb_curated.gff3"
+    assert team.ask_copy_name(old) == tmp_path / "mine.eb_curated.gff3"
     assert "already exists" in seen[0] and not seen[1]
 
 

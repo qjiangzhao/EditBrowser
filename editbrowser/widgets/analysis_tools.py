@@ -239,7 +239,7 @@ def export_plain_features(window) -> None:
     if doc is not None and getattr(doc, "unsaved", 0):
         doc.save()                                  # what is exported is what is shown
     name = Path(t.path).name
-    for end in (".gb_curated.gff3", ".curated.gff3"):
+    for end in (".eb_curated.gff3", ".gb_curated.gff3", ".curated.gff3"):
         if name.endswith(end):
             name = name[: -len(".gff3")] + ".plain.gff3"
             break

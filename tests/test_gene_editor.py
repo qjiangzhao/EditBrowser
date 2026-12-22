@@ -102,7 +102,7 @@ def _row_y(panel, t, tid="t1"):
 
 def test_edit_gene_models_opens_a_curated_copy(browser, tmp_path):
     t = _track(browser)
-    assert t.path == tmp_path / "ann.gb_curated.gff3"
+    assert t.path == tmp_path / "ann.eb_curated.gff3"
     assert len(browser.canvas.tracks) == 2
     assert not browser.genes.section.holder.isHidden()
     assert browser.canvas.tracks[0].path.name == "ann.gff3"   # the original stays
@@ -466,7 +466,7 @@ def test_adding_an_annotation_offers_editing(qapp, browser, tmp_path, monkeypatc
 
 def test_opening_an_edit_copy_edits_it_without_asking(qapp, browser, tmp_path,
                                                       monkeypatch):
-    """qian 2026-12-05: a GFF made for editing (ann.gb_curated.gff3, or any GFF with
+    """qian 2026-12-05: a GFF made for editing (ann.eb_curated.gff3, or any GFF with
     its history database beside it) opens for editing at once; no View and edit
     question, no second copy."""
     t = _track(browser)
@@ -482,7 +482,7 @@ def test_opening_an_edit_copy_edits_it_without_asking(qapp, browser, tmp_path,
     _wait(qapp, browser, 2)
     assert asked == []
     names = [x.path.name for x in browser.canvas.tracks]
-    assert names.count("ann.gb_curated.gff3") == 1
+    assert names.count("ann.eb_curated.gff3") == 1
     assert [x.path for x in browser.genes.tracks()] == [path]
     assert browser.genes.track().doc.can_undo()
 

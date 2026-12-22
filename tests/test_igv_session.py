@@ -14,7 +14,7 @@ from editbrowser.backends import igv_session as igv
 
 def _files(tmp: Path) -> dict:
     (tmp / "g.fa").write_text(">chr1\nACGTACGTAC\n")
-    names = {"gff": "genes.gb_curated.gff3", "bw": "cov.bw", "bam": "reads.bam",
+    names = {"gff": "genes.eb_curated.gff3", "bw": "cov.bw", "bam": "reads.bam",
              "rm": "repeats.out", "maf": "aln.maf", "noidx": "plain.bam"}
     for k, n in names.items():
         (tmp / n).write_text("x\n" if k != "rm" else
@@ -60,11 +60,11 @@ def test_an_xml_session_is_an_igv_session_with_only_files_igv_loads(tmp_path):
     assert root.get("locus") == "chr1:1-10"
     # IGV gets the GFF, the bigWig and the indexed BAM; never the web track, the
     # missing file, RepeatMasker .out, MAF or a BAM without index
-    assert _resources(root) == ["genes.gb_curated.gff3", "cov.bw", "reads.bam"]
+    assert _resources(root) == ["genes.eb_curated.gff3", "cov.bw", "reads.bam"]
     bam = [r for r in root.iter("Resource") if r.get("path") == "reads.bam"][0]
     assert bam.get("index") == "reads.bam.bai"
     tracks = {t.get("id"): t for t in root.iter("Track")}
-    assert tracks["genes.gb_curated.gff3"].get("displayMode") == "SQUISHED"
+    assert tracks["genes.eb_curated.gff3"].get("displayMode") == "SQUISHED"
     cov = tracks["cov.bw"]
     assert cov.get("color") == "58,110,165" and cov.get("height") == "60"
     assert cov.get("autoScale") == "false"

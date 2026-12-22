@@ -88,7 +88,7 @@ def _named_chip(chip, word: str, who: str, gap: str = " ") -> str:
 
 
 def _curated_end(name: str) -> str:
-    """The working copy ending of ``name`` (.gb_curated.gff3 or the old one); ""."""
+    """The working copy ending of ``name`` (.eb_curated.gff3 or an old one); ""."""
     from editbrowser.backends import gene_models as gm
 
     for end in (gm.CURATED_SUFFIX, *gm.OLD_CURATED_SUFFIXES):
@@ -1830,7 +1830,7 @@ class TeamMore(TeamSafety):
     @classmethod
     def free_copy_name(cls, target: Path) -> Path:
         """A free working copy name beside ``target``, filled in for the user:
-        ann.gb_curated.gff3 gives ann_2.gb_curated.gff3 (then _3, _4)."""
+        ann.eb_curated.gff3 gives ann_2.eb_curated.gff3 (then _3, _4)."""
         from editbrowser.backends import gene_models as gm
 
         target = Path(target)

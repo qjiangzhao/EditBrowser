@@ -312,8 +312,8 @@ def _fit_height(dlg: QDialog, width: int) -> None:
 
 def member_file_name(file_name: str, user: str) -> str:
     """A member's own local file name (qian 2026-11-24): the name goes in before
-    ".gb_curated" (or the old ".curated"), else before the extension:
-    bgh_dh14_v4.gb_curated.gff3 → bgh_dh14_v4.Jiangzhao.gb_curated.gff3; ann.gff3 →
+    ".eb_curated" (or the old ".gb_curated" / ".curated"), else before the extension:
+    bgh_dh14_v4.eb_curated.gff3 → bgh_dh14_v4.Jiangzhao.eb_curated.gff3; ann.gff3 →
     ann.Jiangzhao.gff3."""
     who = clean_name(user or "")
     if not who or f".{who}." in file_name:

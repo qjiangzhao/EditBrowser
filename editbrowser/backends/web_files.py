@@ -2,8 +2,9 @@
 
 Every web file gets a *mirror*: a local file in the web cache folder, the same size
 as the file on the server but sparse, so only the pieces that were fetched take disk
-space. Beside it, ``<name>.gbweb`` (JSON: the address, size, ETag, Last-Modified)
-and ``<name>.gbweb.parts`` (one bit per 64 KB block that is on disk).
+space. Beside it, ``<name>.ebweb`` (JSON: the address, size, ETag, Last-Modified)
+and ``<name>.ebweb.parts`` (one bit per 64 KB block that is on disk). Caches made
+before 2026-12-21 used ``.gbweb``; those are renamed when met (meta_path).
 
 Why a mirror and not reading over the network as IGV does: every reader of the app
 (the compiled BAM reader, pysam, the bigWig reader) then reads a local file at local
@@ -340,9 +341,44 @@ def is_web_path(path) -> bool:
     return got
 
 
+META_SUFFIX = ".ebweb"        # the index beside a mirror (qian 2026-12-21: gb -> eb)
+OLD_META_SUFFIX = ".gbweb"    # its name before; renamed to the new one when met
+PARTS_END = ".parts"
+
+
 def meta_path(path: Path) -> Path:
     path = Path(path)
-    return path.with_name(path.name + ".gbweb")
+    new = path.with_name(path.name + META_SUFFIX)
+    if not new.exists():
+        old = path.with_name(path.name + OLD_META_SUFFIX)
+        if old.exists():
+            try:
+                os.replace(old, new)
+                old_parts = old.with_name(old.name + PARTS_END)
+                if old_parts.exists():
+                    os.replace(old_parts, new.with_name(new.name + PARTS_END))
+            except OSError:
+                pass
+    return new
+
+
+def parts_path(path: Path) -> Path:
+    """``<name>.ebweb.parts``: which blocks of the mirror are on disk."""
+    meta = meta_path(path)                     # renames an old .gbweb pair first
+    return meta.with_name(meta.name + PARTS_END)
+
+
+def cached_files(folder: Path) -> list[Path]:
+    """The mirrors under ``folder`` (one level down) that have an index beside them,
+    new ``.ebweb`` or old ``.gbweb`` (renamed on the way)."""
+    seen: dict[str, Path] = {}
+    for end in (META_SUFFIX, OLD_META_SUFFIX):
+        for meta in folder.glob("*/*" + end):
+            data = meta.with_name(meta.name[: -len(end)])
+            if str(data) not in seen:
+                meta_path(data)
+                seen[str(data)] = data
+    return list(seen.values())
 
 
 def url_of(path) -> str | None:
@@ -992,7 +1028,7 @@ class Mirror:
         self.size = int(meta["size"])
         self.meta = meta
         self.nblocks = -(-self.size // BLOCK) if self.size else 0
-        self._parts_path = self.path.with_name(self.path.name + ".gbweb.parts")
+        self._parts_path = parts_path(self.path)
         self._have = bytearray((self.nblocks + 7) // 8)
         try:
             raw = self._parts_path.read_bytes()
@@ -1441,8 +1477,7 @@ def open_mirror(url: str, kind: str, *, index_url: str | None = None,
     if not same:
         with _MIRRORS_LOCK:
             _MIRRORS.pop(str(path), None)
-        for extra in path.parent.glob(path.name + ".gbweb.parts"):
-            extra.unlink(missing_ok=True)
+        parts_path(path).unlink(missing_ok=True)
         with open(path, "wb") as fh:
             _make_sparse(path)
             fh.truncate(info["size"])
@@ -1587,8 +1622,8 @@ def enforce_limit(keep: Iterable[Path] = ()) -> int:
         return 0
     items = []
     total = 0
-    for meta_file in folder.glob("*/*.gbweb"):
-        data = meta_file.with_name(meta_file.name[:-len(".gbweb")])
+    for data in cached_files(folder):
+        meta_file = meta_path(data)
         used = _disk_bytes(data)
         total += used
         try:

@@ -1074,7 +1074,7 @@ def test_one_bad_address_does_not_stop_the_others(server, monkeypatch):
 
 
 def _cached_web_genome(url: str) -> Path:
-    """A genome 'downloaded' from ``url`` into the web cache (with its .gbweb)."""
+    """A genome 'downloaded' from ``url`` into the web cache (with its .ebweb)."""
     dest = wf.genome_path(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(">chr1\n" + "ACGT" * 1000 + "\n")
@@ -2206,14 +2206,14 @@ def test_edit_an_online_gene_track(qapp, server, tmp_path, monkeypatch):
     panel.genes.start_editing(0)
     t0 = time.time()
     while time.time() - t0 < 15 and not any(
-            getattr(t, "path", None) and str(t.path).endswith("gb_curated.gff3")
+            getattr(t, "path", None) and str(t.path).endswith("eb_curated.gff3")
             for t in panel.canvas.tracks):
         qapp.processEvents()
     assert asked and "is online. To edit its gene models" in asked[0]
-    assert "genes.gb_curated.gff3" in asked[0]
+    assert "genes.eb_curated.gff3" in asked[0]
     assert (dl / "genes.bb").is_file()
     paths = [Path(str(t.path)).name for t in panel.canvas.tracks]
-    assert "genes.bb" in paths and "genes.gb_curated.gff3" in paths
+    assert "genes.bb" in paths and "genes.eb_curated.gff3" in paths
     assert not wo.track_url(next(t for t in panel.canvas.tracks
                                  if Path(str(t.path)).name == "genes.bb"))
     assert any(ge._is_editable(t) for t in panel.canvas.tracks)
@@ -2556,3 +2556,19 @@ def test_downloading_a_genome_fetches_only_the_parts_not_stored_yet(server, tmp_
     wo.download_genome(panel)
     assert dest.read_bytes() == data
     assert not [p for p, _r in _Handler.requests if p.endswith("/g.2bit")]
+
+
+def test_old_gbweb_cache_index_is_renamed_to_ebweb(tmp_path):
+    """qian 2026-12-21: the web cache index is <name>.ebweb (+ .parts); a cache made
+    before (<name>.gbweb) is renamed when met, so nothing is fetched again."""
+    folder = tmp_path / "tracks"
+    data = folder / "host" / "a.bw"
+    data.parent.mkdir(parents=True)
+    data.write_bytes(b"x")
+    data.with_name("a.bw.gbweb").write_text('{"url": "https://h/a.bw"}', encoding="utf-8")
+    data.with_name("a.bw.gbweb.parts").write_bytes(b"\x01")
+    assert wf.cached_files(folder) == [data]
+    assert data.with_name("a.bw.ebweb").is_file() and not data.with_name("a.bw.gbweb").exists()
+    assert wf.parts_path(data) == data.with_name("a.bw.ebweb.parts")
+    assert wf.parts_path(data).read_bytes() == b"\x01"
+    assert wf.meta_path(data).name == "a.bw.ebweb"

@@ -367,7 +367,7 @@ def test_genbank_and_biggenepred_curate_through_a_gff3_copy(tmp_path):
     p.write_text(GENBANK)
     assert gm.can_edit(p) and gm.has_gene_models(p)
     target = gm.start_curation(p)
-    assert target.name == "t.gb_curated.gff3"
+    assert target.name == "t.eb_curated.gff3"
     doc = gm.GeneDocument(target, journal=False)
     assert {"T_0001", "T_0002", "T_0003"} <= set(doc.genes)
     bbp = write_bigbed(tmp_path / "genes.bb", [("chr1", 10000), ("chr2", 40000)],

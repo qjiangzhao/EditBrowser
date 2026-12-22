@@ -6,8 +6,8 @@
 
 EditBrowser is a desktop genome browser in which you can edit gene models.
 
-> [!IMPORTANT]
-> **We are looking for collaborators to test the gene editing module.** If you have a
+> [!NOTE]
+> **We are looking for collaborators to expand the use cases of the gene editing module.** If you have a
 > gene curation project, **try EditBrowser on your own data and tell us what works and
 > what does not.** We provide user support while you test. The author list of our paper is still open.
 
@@ -58,7 +58,7 @@ It grew out of rvmap, the Map to Reference module of
 - Repeats (RepeatMasker `.out`, coloured by TE order).
 - Genomes and tracks loaded from your own server or cluster over ssh (`sftp://`).
 
-**Gene Edit**
+**Gene manual curation**
 
 - Edit gene models from any GFF3, GTF, GenBank, bigGenePred or BED12 file. Edits go to
   a copy; the original file is never changed.
@@ -188,7 +188,7 @@ Nothing is ever written on the server.
 ## Edit gene models
 
 1. Add a GFF3 or GTF file and choose **View and edit** (or right-click its track ›
-   Edit gene models). A copy, `<name>.gb_curated.gff3`, opens as a new track under the
+   Edit gene models). A copy, `<name>.eb_curated.gff3`, opens as a new track under the
    original. All edits go to this copy.
 2. Load the evidence: RNA-seq and long-read BAM files, protein alignments, other gene
    predictions.
@@ -283,31 +283,13 @@ Beside your data, never inside the original files:
 | `<genome>_session.ebsession` (or `.xml`, `.jbrowse`) | a session saved with File › Save Session… |
 | `<bam>_rv.bw`, `<bam>_rv.junctions.bed` | coverage and splice junctions of a BAM |
 | `<name>.sorted.bam` and its index | converting SAM or CRAM |
-| `<name>.gb_curated.gff3` | the edit copy of an annotation |
-| `<name>.gb_curated.gff3_history_db.sqlite` | the edit history of that copy |
+| `<name>.eb_curated.gff3` | the edit copy of an annotation |
+| `<name>.eb_curated.gff3_history_db.sqlite` | the edit history of that copy |
 | `<team>_team_history_db.sqlite` | the team's shared file, in the shared folder |
 
 Keep an edit copy and its history file together when you move them.
-
-## For developers
-
-```
-EditBrowser.py        launcher: sets up .venv, builds the Rust helpers, starts the app
-editbrowser/          the app (PySide6): backends/ reads files, widgets/ draws
-genome_vcs/           version history and merging of gene models (see SPEC.md)
-rust/                 editbrowser_rs: BAM reading, coverage, read layout and drawing
-tests/                pytest suite
-```
-
-Run the tests with the project's environment:
-
-```bash
-.venv/bin/pip install -e ".[dev]"
-QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest tests
-```
-
-Rebuild the Rust helpers after changing `rust/src` with `rust/build.sh`. More in
-[rust/README.md](rust/README.md).
+Edit copies made by older versions (`<name>.gb_curated.gff3`, `<name>.curated.gff3`)
+still open and keep their names.
 
 ## Licence
 

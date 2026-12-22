@@ -365,7 +365,7 @@ def test_gtf_is_read_and_written_as_gff3(tmp_path):
     assert g.name == "Foo" and t.exons == [(0, 10), (20, 40)]
     assert t.cds == [(3, 10), (20, 33)]
     target = gm.start_curation(p)
-    assert target.name == "a.gb_curated.gff3"
+    assert target.name == "a.eb_curated.gff3"
     assert gm.GeneDocument(target).find("T")[1].cds == [(3, 10), (20, 33)]
 
 
@@ -412,7 +412,7 @@ def test_start_curation_keeps_the_source_and_resumes(tmp_path):
     source = tmp_path / "ann.gff3"
     source.write_text(GFF)
     work = gm.start_curation(source)
-    assert work.name == "ann.gb_curated.gff3" and work.read_text() == GFF
+    assert work.name == "ann.eb_curated.gff3" and work.read_text() == GFF
     d = gm.GeneDocument(work)
     d.delete_exon("t1", 0)
     d.save()
@@ -429,7 +429,7 @@ def test_blocks_of_closes_small_deletions():
 
 
 def test_track_follows_the_edits(tmp_path):
-    p = tmp_path / "ann.gb_curated.gff3"
+    p = tmp_path / "ann.eb_curated.gff3"
     p.write_text(GFF)
     t = gm.GeneEditTrack(p)
     assert t.name == "ann (editing)" and t.settings["editable"]
@@ -453,7 +453,7 @@ def test_two_views_of_one_working_copy_share_its_edits(tmp_path):
     """A second view of the same file (a split side) edits the same document: an
     edit or an undo made through one shows in the other once it catches up, and the
     journal is written once. A file changed outside is read again."""
-    p = tmp_path / "ann.gb_curated.gff3"
+    p = tmp_path / "ann.eb_curated.gff3"
     p.write_text(GFF)
     a = gm.GeneEditTrack(p)
     b = gm.GeneEditTrack(p)
@@ -632,7 +632,7 @@ def test_genes_keep_their_rows_after_edits(tmp_path):
         rows += [f"c\t.\tgene\t{a}\t{b}\t.\t+\t.\tID=g{k}",
                  f"c\t.\tmRNA\t{a}\t{b}\t.\t+\t.\tID=t{k};Parent=g{k}",
                  f"c\t.\texon\t{a}\t{b}\t.\t+\t.\tParent=t{k}"]
-    p = tmp_path / "a.gb_curated.gff3"
+    p = tmp_path / "a.eb_curated.gff3"
     p.write_text("\n".join(rows) + "\n")
     t = gm.GeneEditTrack(p)
 
@@ -654,7 +654,7 @@ def test_genes_keep_their_rows_after_edits(tmp_path):
 def test_transcript_ids_stay_unique(tmp_path):
     """A gene put back by Revert, or a copy, never shares a transcript ID with another
     gene (it used to, and the drawn track then kept a deleted transcript)."""
-    p = tmp_path / "a.gb_curated.gff3"
+    p = tmp_path / "a.eb_curated.gff3"
     p.write_text(GFF)
     t = gm.GeneEditTrack(p)
     d = t.doc
@@ -934,7 +934,7 @@ def test_an_old_gvcs_history_is_renamed_and_kept(doc):
 def test_an_old_gvcs_never_overwrites_a_new_history(tmp_path):
     from genome_vcs.repository import history_path
 
-    work = tmp_path / "a.gb_curated.gff3"
+    work = tmp_path / "a.eb_curated.gff3"
     work.write_text(GFF)
     new = work.with_name(work.name + "_history_db.sqlite")
     old = work.with_name(work.name + ".gvcs")
@@ -944,17 +944,33 @@ def test_an_old_gvcs_never_overwrites_a_new_history(tmp_path):
 
 
 def test_curated_copy_names(tmp_path):
-    """The edit copy is <name>.gb_curated.gff3; an older <name>.curated.gff3 is used
+    """The edit copy is <name>.eb_curated.gff3; an older <name>.curated.gff3 is used
     again, and either opens for editing at once (is_working_copy)."""
     src = tmp_path / "ann.gff3"
     src.write_text(GFF)
-    assert gm.curated_path(src).name == "ann.gb_curated.gff3"
+    assert gm.curated_path(src).name == "ann.eb_curated.gff3"
     old = tmp_path / "ann.curated.gff3"
     old.write_text(GFF)
     assert gm.curated_path(src) == old and gm.curated_path(old) == old
     assert gm.is_working_copy(old) and not gm.is_working_copy(src)
-    assert gm.curated_stem("ann.gb_curated.gff3") == "ann" == gm.curated_stem(old.name)
+    assert gm.curated_stem("ann.eb_curated.gff3") == "ann" == gm.curated_stem(old.name)
     plain = tmp_path / "other.gff3"
     plain.write_text(GFF)
     plain.with_name("other.gff3_history_db.sqlite").write_bytes(b"")
     assert gm.is_working_copy(plain)
+
+
+def test_gb_curated_copies_still_open(tmp_path):
+    """qian 2026-12-21: copies are now <name>.eb_curated.gff3; a copy made before
+    (<name>.gb_curated.gff3) is used again, opens for editing and is never renamed."""
+    src = tmp_path / "ann.gff3"
+    src.write_text(GFF)
+    gb = tmp_path / "ann.gb_curated.gff3"
+    gb.write_text(GFF)
+    assert gm.curated_path(src) == gb and gm.curated_path(gb) == gb
+    assert gm.is_working_copy(gb) and gm.curated_stem(gb.name) == "ann"
+    assert gm.curated_mark("ann.gb_curated.gff3") == 3
+    assert gm.curated_mark("ann.eb_curated.gff3") == 3
+    new = tmp_path / "ann.eb_curated.gff3"
+    new.write_text(GFF)
+    assert gm.curated_path(src) == new          # the new name wins once it exists
