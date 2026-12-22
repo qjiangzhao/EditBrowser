@@ -1636,7 +1636,7 @@ def test_a_frozen_track_looks_as_it_does_unfrozen(qapp, genome):
     _session, panel = _browser(qapp, genome)
     c = panel.canvas
     panel._set_track_height(0, 320)
-    panel._set_track_height(1, 320)
+    panel._set_track_height(1, 400)     # room to scroll past its top (thinner bars)
     panel.resize(1000, 500)
     panel.show()
     qapp.processEvents()

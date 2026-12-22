@@ -1621,9 +1621,16 @@ class GenomeBrowserWindow(QMainWindow):
             self.setAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea, not on)
             import warnings
 
-            with warnings.catch_warnings():     # shares its value with a deprecated name
-                warnings.simplefilter("ignore", DeprecationWarning)
-                handle.setFlag(Qt.WindowType.ExpandedClientAreaHint, on)
+            # the client area, once under the title bar, stays there: with one genome
+            # again the content is only kept below the title bar (safe area above).
+            # Taking the hint back left macOS's content view the old size while Qt
+            # laid the window out 28 px shorter: with the GPU view's native child
+            # windows a second, dead scroll bar showed under the real one after a
+            # tab was closed (qian 2026-12-22)
+            if on:
+                with warnings.catch_warnings():  # shares its value with a deprecated name
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                    handle.setFlag(Qt.WindowType.ExpandedClientAreaHint, True)
             handle.setFlag(Qt.WindowType.NoTitleBarBackgroundHint, on)
             from editbrowser.ui.platform import set_title_text_hidden
 

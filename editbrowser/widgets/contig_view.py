@@ -816,9 +816,9 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
         super().__init__(parent)
         # reads drawn on the GPU (the ggv way, qian 2026-12-15): the viewport is a
         # QRhiWidget; every read stays on the GPU and a zoom or scroll only moves
-        # the camera. The rest is painted with QPainter on an overlay. Off unless
-        # Display > Draw reads on the GPU (or EDITBROWSER_GPU=1); the ordinary
-        # viewport stays when no GPU device can be made.
+        # the camera. The rest is painted with QPainter on an overlay. On unless
+        # Settings > Graphics turns GPU acceleration off (or EDITBROWSER_GPU=0); the
+        # ordinary viewport stays when no GPU device can be made.
         self._gpu_vp = None
         self._gpu_frame = False
         from editbrowser.ui import gpu_canvas
@@ -887,7 +887,41 @@ class ContigCanvas(GenomeTracksMixin, QAbstractScrollArea):
         self.verticalScrollBar().valueChanged.connect(self._on_vscroll)
         self.verticalScrollBar().valueChanged.connect(
             lambda _v: self.viewChanged.emit() if self.wrap_active() else None)
+        self.style_scrollbars()
         self.setMinimumHeight(220)
+
+    def style_scrollbars(self) -> None:
+        """Both scroll bars in the browser view's own, easier to see style (light or
+        dark as the theme now; again on a theme switch, _color_scheme_applied)."""
+        from editbrowser.ui import palette
+        from editbrowser.ui.theme import (
+            BROWSER_SCROLL_EDGE_DARK,
+            BROWSER_SCROLL_EDGE_LIGHT,
+            BROWSER_SCROLL_TRACK_DARK,
+            BROWSER_SCROLL_TRACK_LIGHT,
+            browser_scrollbar_stylesheet,
+        )
+
+        # the track and the corner where the two bars meet: a faint tint of the view's
+        # background (qian 2026-12-22: no strong strip, but some difference)
+        dark = palette.is_dark()
+        base = BROWSER_SCROLL_TRACK_DARK if dark else BROWSER_SCROLL_TRACK_LIGHT
+        # and a clear line where each bar meets the view (qian 2026-12-22)
+        edge = BROWSER_SCROLL_EDGE_DARK if dark else BROWSER_SCROLL_EDGE_LIGHT
+        sheet = browser_scrollbar_stylesheet(dark, base, edge)
+        for bar in (self.horizontalScrollBar(), self.verticalScrollBar()):
+            if bar.styleSheet() != sheet:
+                bar.setStyleSheet(sheet)
+        corner = self.cornerWidget()
+        if corner is None:
+            corner = QWidget(self)
+            corner.setObjectName("ScrollCorner")
+            self.setCornerWidget(corner)
+        corner_sheet = (f"QWidget#ScrollCorner {{ background: {base}; "
+                        f"border-left: 1px solid {edge}; border-top: 1px solid {edge}; }}")
+        if corner.styleSheet() != corner_sheet:
+            corner.setStyleSheet(corner_sheet)
+            corner.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
     def _setup_viewport(self) -> None:
         vp = self.viewport()
@@ -5111,10 +5145,6 @@ class ContigViewPanel(QWidget):
         self.canvas.scroll_reads_pct = max(0, min(100, pct))
         self.layout_panel.set_scroll_reads(self.canvas.scroll_reads_pct)
         self.layout_panel.scrollReadsChanged.connect(self._set_scroll_reads)
-        from editbrowser.ui import gpu_canvas
-
-        self.layout_panel.set_gpu_reads(gpu_canvas.wanted())
-        self.layout_panel.gpuReadsChanged.connect(self._set_gpu_reads)
         from editbrowser.widgets.layout_panel import MAX_READS_K_DEFAULT, READ_WINDOW_KB_DEFAULT
 
         try:
@@ -8419,14 +8449,6 @@ class ContigViewPanel(QWidget):
         self.canvas.scroll_reads_pct = max(0, min(100, int(pct)))
         _write("scroll_reads_pct", str(self.canvas.scroll_reads_pct))
 
-    def _set_gpu_reads(self, on: bool) -> None:
-        """Display > Draw reads on the GPU (and Settings > Graphics): saved; used
-        from the next start (or by views opened after it)."""
-        try:
-            apply_gpu_reads(bool(on))
-        except Exception:       # a Qt slot must never raise
-            pass
-
     def _set_coverage_scale(self, scale: str) -> None:
         """Display > Coverage: apply log/linear to every BAM/CRAM track and every BAM
         coverage bigWig (each can still be changed on its own from its menu)."""
@@ -8456,6 +8478,10 @@ class ContigViewPanel(QWidget):
     def _color_scheme_applied(self, old: str, new: str) -> None:
         from editbrowser.ui import palette
 
+        try:
+            self.canvas.style_scrollbars()        # light / dark track and pill
+        except Exception:  # noqa: BLE001 - a slot must not raise
+            pass
         if hasattr(self, "layout_panel"):
             self.layout_panel.set_color_scheme(new)
         moved = False
@@ -9623,9 +9649,9 @@ class ContigViewPanel(QWidget):
 
 
 def apply_gpu_reads(on: bool) -> None:
-    """GPU acceleration on or off (Settings > Graphics, Display > Draw reads on the
-    GPU, kept in step): saved for the next start, and the Display boxes and an open
-    Settings window show it. Open views keep their drawing: switching a wide, deep
+    """GPU acceleration on or off (Settings > Graphics, the one switch; the Display
+    page's box is gone, qian 2026-12-22): saved for the next start, and an open
+    Settings window shows it. Open views keep their drawing: switching a wide, deep
     view live froze the window on qian's Mac (2026-12-16), and qian prefers a
     restart with a note."""
     from PySide6.QtCore import QSettings
@@ -9633,14 +9659,6 @@ def apply_gpu_reads(on: bool) -> None:
     from editbrowser.ui import gpu_canvas
 
     QSettings().setValue(gpu_canvas.SETTING, bool(on))
-    for w in QApplication.allWidgets():
-        try:
-            if isinstance(w, ContigViewPanel):
-                lp = getattr(w, "layout_panel", None)
-                if lp is not None:
-                    lp.set_gpu_reads(bool(on))
-        except RuntimeError:          # a view closed but not yet deleted
-            pass
 
     def _settings() -> None:
         try:

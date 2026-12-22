@@ -12,6 +12,54 @@ def _icon_url(name: str) -> str:
     return str(path).replace("\\", "/")
 
 
+BROWSER_SCROLLBAR = 14          # px: the browser view's scroll bars (both ways; qian
+#                                 2026-12-22: a little wider than 10)
+# the bars' track and their corner: a faint tint of the view's own background (white /
+# #18191b), so the bar is there without a strip of another colour (qian 2026-12-22)
+BROWSER_SCROLL_TRACK_LIGHT = "#f7f8f9"
+BROWSER_SCROLL_TRACK_DARK = "#1f2124"
+# a clear 1 px line where a bar meets the view: left of the vertical bar, above the
+# horizontal one, joined at the corner (qian 2026-12-22)
+BROWSER_SCROLL_EDGE_LIGHT = "#d3d6da"
+BROWSER_SCROLL_EDGE_DARK = "#3a3d42"
+
+
+def browser_scrollbar_stylesheet(dark: bool, track: str = "transparent",
+                                 edge: str | None = None) -> str:
+    """The genome browser view's two scroll bars, the same both ways (qian 2026-12-22:
+    the app's slim pale bar was hard to see and grab there): a clearly grey pill that
+    floats 2 px inside the bar, darker on hover and while dragged; no arrow buttons.
+    ``track`` is the bar's background (BROWSER_SCROLL_TRACK_LIGHT / _DARK in the
+    browser view); ``edge``, when given, a 1 px line on the side facing the view (the
+    bar stays BROWSER_SCROLLBAR thick, the pill centred in what is left)."""
+    if dark:
+        handle, hover, pressed = "#6b7178", "#858b92", "#9aa0a6"
+    else:
+        handle, hover, pressed = "#a9afb7", "#8a9099", "#6f7680"
+    line = 1 if edge else 0
+    w = BROWSER_SCROLLBAR                 # the line is inside this (Qt's bar box)
+    r = (w - line - 4) // 2
+    vline = f"border-left: 1px solid {edge};" if edge else ""
+    hline = f"border-top: 1px solid {edge};" if edge else ""
+    return f"""
+    QScrollBar:vertical {{ border: none; {vline} background: {track}; width: {w}px;
+        margin: 0px; }}
+    QScrollBar:horizontal {{ border: none; {hline} background: {track}; height: {w}px;
+        margin: 0px; }}
+    QScrollBar::handle:vertical {{ background: {handle}; border: none;
+        border-radius: {r}px; min-height: 28px; margin: 2px; }}
+    QScrollBar::handle:horizontal {{ background: {handle}; border: none;
+        border-radius: {r}px; min-width: 28px; margin: 2px; }}
+    QScrollBar::handle:hover {{ background: {hover}; }}
+    QScrollBar::handle:pressed {{ background: {pressed}; }}
+    QScrollBar::sub-page, QScrollBar::add-page {{ background: transparent; }}
+    QScrollBar::add-line, QScrollBar::sub-line {{ width: 0px; height: 0px; border: none;
+        background: transparent; }}
+    QScrollBar::up-arrow, QScrollBar::down-arrow, QScrollBar::left-arrow,
+    QScrollBar::right-arrow {{ width: 0px; height: 0px; background: transparent; }}
+    """
+
+
 def item_view_checkbox_stylesheet() -> str:
     """White box + black tick for list/table item checkboxes.
 

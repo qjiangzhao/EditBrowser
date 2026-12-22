@@ -355,7 +355,10 @@ def test_tabs_go_up_into_the_title_bar_with_more_than_one_genome(qapp, manager, 
     win.close_tab(1, win._panes[0])
     qapp.processEvents()
     assert not win._title_tabs and bar.lead == 0
-    assert not win.windowHandle().flags() & Qt.WindowType.ExpandedClientAreaHint
+    # the client area stays under the title bar and the content is kept below it:
+    # taking the hint back left a dead second scroll bar on the Mac (qian 2026-12-22)
+    assert win.windowHandle().flags() & Qt.WindowType.ExpandedClientAreaHint
+    assert win.testAttribute(Qt.WidgetAttribute.WA_ContentsMarginsRespectsSafeArea)
 
 
 def test_sessions_rail_opens_in_place_in_a_new_tab_or_a_new_window(qapp, manager, genomes):
@@ -1092,3 +1095,34 @@ def test_closing_a_genome_tab_closes_its_sides(qapp, manager, genomes):
     assert not win.split
 
 
+
+
+def test_closing_a_tab_leaves_one_scroll_bar_per_view(qapp, manager, genomes):
+    """After a tab closes, the view left has one horizontal scroll bar on screen and
+    nothing of the closed tab's view is left (qian 2026-12-22: a second, dead scroll
+    bar under the real one after an online genome's tab was closed)."""
+    from PySide6.QtWidgets import QScrollBar
+
+    from editbrowser.widgets.contig_view import ContigViewPanel
+
+    a, b, _c = genomes
+    manager.open_path(a)
+    win = manager.windows[0]
+    win.show()
+    win.genomeRequested.emit(b)
+    qapp.processEvents()
+    tabs = win.genome_tabs()
+    assert len(tabs) == 2
+    closed = tabs[1].panel
+    pane, index = win._tab_place(tabs[1])
+    assert win.close_tab(index, pane, ask=False)
+    qapp.processEvents()
+    panels = [p for p in win.findChildren(ContigViewPanel) if p.isVisible()]
+    assert len(panels) == 1 and panels[0] is not closed
+    bars = [s for s in win.findChildren(QScrollBar)
+            if s.isVisible() and s.orientation() == Qt.Orientation.Horizontal
+            and panels[0].canvas.isAncestorOf(s)]
+    assert len(bars) == 1
+    every = [s for s in win.findChildren(QScrollBar)
+             if s.isVisible() and s.orientation() == Qt.Orientation.Horizontal]
+    assert every == bars                               # none of the closed view's
